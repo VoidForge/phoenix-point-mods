@@ -1,0 +1,24 @@
+{
+  "ID": "com.local.tftv-vests-unlocked",
+  "AssemblyName": "TFTVVestsUnlocked.dll",
+  "Author": [
+    {
+      "Key": "English",
+      "Value": "Local mod"
+    }
+  ],
+  "Version": "1.0.0",
+  "Name": [
+    {
+      "Key": "English",
+      "Value": "TFTV Vests Unlocked"
+    }
+  ],
+  "Description": [
+    {
+      "Key": "English",
+      "Value": "Removes TFTV's organic-torso restriction on vests, so bionic torsos can wear Hazmat, Ablative, fire, poison, blast and Nanotech vests again. Works with or without TFTV; without TFTV it changes nothing."
+    }
+  ],
+  "Dependencies": []
+}
