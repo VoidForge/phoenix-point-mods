@@ -1,0 +1,15 @@
+{
+  "ID": "com.local.multi-team-missions",
+  "AssemblyName": "MultiTeamMissions.dll",
+  "Author": [
+    { "Key": "English", "Value": "Local mod" }
+  ],
+  "Version": "1.1.0",
+  "Name": [
+    { "Key": "English", "Value": "Multi-Team Missions" }
+  ],
+  "Description": [
+    { "Key": "English", "Value": "Lets every aircraft parked at a mission site contribute soldiers to the deployment roster, including in TFTV campaigns running the Aircraft Rework beta. The mission's own deployment limit still applies." }
+  ],
+  "Dependencies": []
+}
