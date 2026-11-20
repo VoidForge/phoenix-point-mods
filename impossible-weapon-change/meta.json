@@ -1,0 +1,24 @@
+{
+  "ID": "com.local.impossible-weapon-change",
+  "AssemblyName": "ImpossibleWeaponChange.dll",
+  "Author": [
+    {
+      "Key": "English",
+      "Value": "Local mod"
+    }
+  ],
+  "Version": "1.0.0",
+  "Name": [
+    {
+      "Key": "English",
+      "Value": "Impossible Weapon Change"
+    }
+  ],
+  "Description": [
+    {
+      "Key": "English",
+      "Value": "Undoes TFTV's nerf to the six ancient-tech (impossible) weapons. Pick Vanilla in the mod settings to restore the original stats, or Custom to apply the values in ImpossibleWeapons.json (the shipped file contains the vanilla values). Works with or without TFTV."
+    }
+  ],
+  "Dependencies": []
+}

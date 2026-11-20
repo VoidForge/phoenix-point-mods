@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "weapons": [
+    {
+      "def": "AC_Rebuke_WeaponDef",
+      "guid": "831be08f-d0d7-2764-4833-02ce83ff7277",
+      "damageKeywords": [
+        { "keyword": "Blast", "value": 90.0 },
+        { "keyword": "Shredding", "value": 30.0 }
+      ],
+      "armourShred": 10.0,
+      "armourShredProbabilityPerc": 100,
+      "displayNameKey": "KEY_AC_HEAVY_NAME",
+      "descriptionKey": "KEY_AC_HEAVY_DESCRIPTION"
+    },
+    {
+      "def": "AC_ShardGun_WeaponDef",
+      "guid": "1fd630cb-c45f-cf14-8a4e-095ee3c672d1",
+      "damageKeywords": [
+        { "keyword": "Damage", "value": 25.0 },
+        { "keyword": "Piercing", "value": 15.0 }
+      ],
+      "projectilesPerShot": 15,
+      "displayNameKey": "KEY_AC_SHOTGUN_NAME",
+      "descriptionKey": "KEY_AC_SHOTGUN_DESCRIPTION",
+      "research": {
+        "def": "PX_ShardGun_ViewElementDef",
+        "completeKey": "PX_SHARDGUN_RESEARCHDEF_COMPLETE"
+      }
+    },
+    {
+      "def": "AC_Mattock_WeaponDef",
+      "guid": "3489e0a7-2d5e-9704-0ada-ae332ebeed49",
+      "damageKeywords": [
+        { "keyword": "Damage", "value": 220.0 },
+        { "keyword": "Shock", "value": 440.0 }
+      ],
+      "displayNameKey": "KEY_AC_MACE_NAME",
+      "descriptionKey": "KEY_AC_MACE_DESCRIPTION"
+    },
+    {
+      "def": "AC_Scorpion_WeaponDef",
+      "guid": "2cd06c4b-f1f5-a9b4-c9ff-afbad25be5d8",
+      "damageKeywords": [
+        { "keyword": "Damage", "value": 180.0 },
+        { "keyword": "Piercing", "value": 80.0 }
+      ],
+      "armourPiercing": 50.0,
+      "stopOnFirstHit": true,
+      "stopWhenNoRemainingDamage": true,
+      "displayNameKey": "KEY_AC_SNIPER_NAME",
+      "descriptionKey": "KEY_AC_SNIPER_DESCRIPTION",
+      "research": {
+        "def": "PX_Scorpion_ViewElementDef",
+        "completeKey": "PX_SCORPION_RESEARCHDEF_COMPLETE"
+      }
+    },
+    {
+      "def": "AC_Scyther_WeaponDef",
+      "guid": "4d14021e-a8ce-7444-3a19-6f3dc9c44f8a",
+      "damageKeywords": [
+        { "keyword": "Damage", "value": 300.0 },
+        { "keyword": "Shredding", "value": 30.0 }
+      ],
+      "armourShred": 10.0,
+      "armourShredProbabilityPerc": 0,
+      "displayNameKey": "KEY_AC_SCYTHE_NAME",
+      "descriptionKey": "KEY_AC_SCYTHE_DESCRIPTION",
+      "research": {
+        "def": "PX_Scyther_ViewElementDef",
+        "completeKey": "PX_SCYTHER_RESEARCHDEF_COMPLETE"
+      }
+    },
+    {
+      "def": "AC_CrystalCrossbow_WeaponDef",
+      "guid": "b4eb6fad-62ad-fab4-ca2e-b2a906007dea",
+      "damageKeywords": [
+        { "keyword": "Damage", "value": 60.0 },
+        { "keyword": "Piercing", "value": 40.0 }
+      ],
+      "displayNameKey": "KEY_AC_CROSSBOW_NAME",
+      "descriptionKey": "KEY_AC_CROSSBOW_DESCRIPTION"
+    }
+  ]
+}
