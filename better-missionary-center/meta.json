@@ -1,0 +1,24 @@
+{
+  "ID": "com.local.better-missionary-center",
+  "AssemblyName": "BetterMissionaryCenter.dll",
+  "Author": [
+    {
+      "Key": "English",
+      "Value": "Local mod"
+    }
+  ],
+  "Version": "1.0.0",
+  "Name": [
+    {
+      "Key": "English",
+      "Value": "Better Missionary Center"
+    }
+  ],
+  "Description": [
+    {
+      "Key": "English",
+      "Value": "Makes immigration into a haven with a missionary center depend on food. A missionary haven without a food surplus attracts almost nobody, a source haven that is starving sends more people, and one multiplier scales the whole thing. All three are decimal fields in the mod settings panel; setting them to 1 leaves the game unchanged. Keeps TFTV's missionary center rules when TFTV is installed."
+    }
+  ],
+  "Dependencies": []
+}
