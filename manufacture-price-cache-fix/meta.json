@@ -1,0 +1,24 @@
+{
+  "ID": "com.local.manufacture-price-cache-fix",
+  "AssemblyName": "ManufacturePriceCacheFix.dll",
+  "Author": [
+    {
+      "Key": "English",
+      "Value": "Local mod"
+    }
+  ],
+  "Version": "1.1.0",
+  "Name": [
+    {
+      "Key": "English",
+      "Value": "Manufacture Price Cache Fix"
+    }
+  ],
+  "Description": [
+    {
+      "Key": "English",
+      "Value": "Rebuilds the cached ItemDef manufacture price and scrap price from the def cost fields, repairing recipes frozen at zero or left with stale values, while preserving uniform cost multipliers."
+    }
+  ],
+  "Dependencies": []
+}
