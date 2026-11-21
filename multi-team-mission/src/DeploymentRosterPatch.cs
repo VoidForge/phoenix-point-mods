@@ -71,6 +71,13 @@ namespace MultiTeamMissions
                     return;
                 }
 
+                // The deployment screen opens before GeoMission.Launch. Installing
+                // the capture capacity patch here as well means it is in place for
+                // the first mission even when TFTV was loaded after this mod. It runs
+                // before the field binding below, so a game build that breaks that
+                // binding does not also cost this retry.
+                CaptureCapacityPatch.TryInstall();
+
                 if (!EnsureFields())
                 {
                     return;

@@ -1,0 +1,394 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+// Headless checks for the Multi-Team Missions mod.
+//
+//   Harness.exe <modDll> <gameDir> <tftvDll>
+//
+// It loads the game assemblies and TFTV.dll next to the mod, then checks the
+// reflection contract the capture capacity patch relies on, tries to apply the
+// patch, and exercises the slot arithmetic on plain data. It cannot run a live
+// mission: GeoVehicle and GeoSite are MonoBehaviours, so no vehicle can be
+// created outside Unity, and TFTV's static initializer needs the Unity player.
+internal static class Program
+{
+    private static string[] _probeDirs;
+    private static int _failures;
+
+    private static readonly string[] KnownVehicleDefs = new string[]
+    {
+        "ANU_Blimp_Def", "ANU_Blimp_Def_12_Slots", "PP_MaskedManticore_Def", "PP_ManticoreMasked_Def_8_Slots",
+        "NJ_Thunderbird_Def", "NJ_Thunderbird_Def_7_Slots",
+        "PP_Manticore_Def", "PP_Manticore_Def_6_Slots",
+        "SYN_Helios_Def", "SYN_Helios_Def_5_Slots"
+    };
+
+    private static readonly int[] KnownVehicleSlots = new int[] { 8, 8, 8, 8, 7, 7, 6, 6, 5, 5 };
+
+    private static int Main(string[] args)
+    {
+        if (args.Length < 3)
+        {
+            Console.WriteLine("usage: Harness.exe <modDll> <gameDir> <tftvDll>");
+            return 2;
+        }
+
+        string modDll = Path.GetFullPath(args[0]);
+        string gameDir = Path.GetFullPath(args[1]);
+        string tftvDll = Path.GetFullPath(args[2]);
+        string managed = Path.Combine(gameDir, "PhoenixPointWin64_Data", "Managed");
+        _probeDirs = new string[]
+        {
+            Path.GetDirectoryName(modDll),
+            managed,
+            Path.Combine(gameDir, "ModSDK"),
+            Path.GetDirectoryName(tftvDll)
+        };
+
+        AppDomain.CurrentDomain.AssemblyResolve += Resolve;
+
+        try
+        {
+            Run(modDll, tftvDll);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("HARNESS ERROR: " + ex);
+            _failures++;
+        }
+
+        Console.WriteLine(_failures == 0 ? "HARNESS PASS" : "HARNESS FAIL (" + _failures + ")");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static Assembly Resolve(object sender, ResolveEventArgs e)
+    {
+        string name = new AssemblyName(e.Name).Name + ".dll";
+        foreach (string dir in _probeDirs)
+        {
+            if (dir == null)
+            {
+                continue;
+            }
+
+            string path = Path.Combine(dir, name);
+            if (File.Exists(path))
+            {
+                return Assembly.LoadFrom(path);
+            }
+        }
+
+        return null;
+    }
+
+    private static void Run(string modDll, string tftvDll)
+    {
+        // The mod resolves HarmonyLib lazily. Load 0Harmony first so the harness
+        // observes the same assembly the game loads.
+        Assembly harmonyAssembly = FindOrLoadHarmony();
+        Check("0Harmony is available", harmonyAssembly != null);
+
+        Assembly tftv = Assembly.LoadFrom(tftvDll);
+        Type captureType = tftv.GetType("TFTV.TFTVCapturePandorans", false);
+        Check("TFTV.TFTVCapturePandorans exists", captureType != null);
+        if (captureType == null)
+        {
+            return;
+        }
+
+        MethodInfo check = captureType.GetMethod(
+            "CheckCaptureCapability",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            null,
+            new Type[] { typeof(PhoenixPoint.Geoscape.Entities.GeoMission) },
+            null);
+        Check("CheckCaptureCapability(GeoMission) exists and is static", check != null && check.IsStatic);
+        Check("CheckCaptureCapability returns void", check != null && check.ReturnType == typeof(void));
+
+        FieldInfo capacityField = captureType.GetField(
+            "AircraftCaptureCapacity", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        Check("AircraftCaptureCapacity is a static int", capacityField != null && capacityField.FieldType == typeof(int));
+
+        FieldInfo scyllaField = captureType.GetField(
+            "ScyllaCaptureModulePresent", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        Check("ScyllaCaptureModulePresent is a static bool", scyllaField != null && scyllaField.FieldType == typeof(bool));
+
+        Check(
+            "Type.GetType(\"TFTV.TFTVCapturePandorans, TFTV\") resolves",
+            Type.GetType("TFTV.TFTVCapturePandorans, TFTV", false) == captureType);
+
+        Assembly mod = Assembly.LoadFrom(modDll);
+        Type patchType = mod.GetType("MultiTeamMissions.CaptureCapacityPatch", false);
+        Check("MultiTeamMissions.CaptureCapacityPatch exists", patchType != null);
+        if (patchType == null || check == null || capacityField == null || scyllaField == null)
+        {
+            return;
+        }
+
+        CheckSuppressionOffGameState();
+        InstallPatch(patchType, check, captureType, harmonyAssembly);
+        CheckSlotTables(patchType);
+        CheckSumming(patchType);
+        CheckPostfixIsSafe(patchType);
+    }
+
+    private static void InstallPatch(Type patchType, MethodInfo check, Type captureType, Assembly harmonyAssembly)
+    {
+        if (harmonyAssembly == null)
+        {
+            return;
+        }
+
+        Type harmonyType = harmonyAssembly.GetType("HarmonyLib.Harmony");
+        Type harmonyMethodType = harmonyAssembly.GetType("HarmonyLib.HarmonyMethod");
+        object harmony = Activator.CreateInstance(harmonyType, new object[] { "MultiTeamMissionsHarness" });
+
+        MethodInfo initialize = patchType.GetMethod("Initialize", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("CaptureCapacityPatch.Initialize(Harmony) exists", initialize != null);
+        if (initialize == null)
+        {
+            return;
+        }
+
+        // Harmony prepares the target type when it applies a patch, which runs
+        // TFTV's static initializer. Outside the game that initializer calls
+        // GameUtl.Game() and fails. Test the initializer directly rather than
+        // matching an exception message, so the outcome does not depend on the
+        // machine's language.
+        bool initializerNeedsUnity = TryRunStaticInitializer(captureType) != null;
+
+        initialize.Invoke(null, new object[] { harmony });
+
+        object info = harmonyType.GetMethod("GetPatchInfo", new[] { typeof(MethodBase) })
+            .Invoke(harmony, new object[] { check });
+
+        if (initializerNeedsUnity)
+        {
+            Check("the postfix is not attached here because TFTV's type initializer needs the Unity player", info == null);
+            Console.WriteLine("      NOTE: expected outside the game. TFTV initialises at mod enable, before any mission, so the game can attach the postfix.");
+        }
+        else
+        {
+            Check("the postfix is attached to CheckCaptureCapability", info != null);
+        }
+
+        // Harmony accepts the postfix signature and injects __args: patch a
+        // stand-in method with the same one-argument shape and call it. The
+        // postfix body stops at its install guard here, so this proves the
+        // signature and the invocation, not the summing.
+        MethodInfo standIn = typeof(StandIn).GetMethod("CheckCaptureCapability");
+        object err = TryAttach(harmonyType, harmonyMethodType, harmony, standIn, patchType);
+        Check("Harmony accepts the postfix's __args injection", err == null);
+        if (err == null)
+        {
+            try
+            {
+                StandIn.CheckCaptureCapability(null);
+                Check("the postfix runs on a patched stand-in without throwing", true);
+            }
+            catch (Exception ex)
+            {
+                Check("the postfix runs on a patched stand-in without throwing (" + ex.GetType().Name + ": " + ex.Message + ")", false);
+            }
+        }
+    }
+
+    private static Exception TryRunStaticInitializer(Type type)
+    {
+        try
+        {
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    private static object TryAttach(Type harmonyType, Type harmonyMethodType, object harmony, MethodInfo target, Type patchType)
+    {
+        MethodInfo postfixMethod = patchType.GetMethod("Postfix", BindingFlags.NonPublic | BindingFlags.Static);
+        object harmonyMethod = Activator.CreateInstance(harmonyMethodType, new object[] { postfixMethod });
+        MethodInfo patch = harmonyType.GetMethod(
+            "Patch",
+            new[] { typeof(MethodBase), harmonyMethodType, harmonyMethodType, harmonyMethodType, harmonyMethodType });
+        try
+        {
+            patch.Invoke(harmony, new object[] { target, null, harmonyMethod, null, null });
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+        }
+    }
+
+    /// <summary>
+    /// Stand-in for TFTV's method: same one-argument shape, but a plain static
+    /// method Harmony can detour outside the game.
+    /// </summary>
+    internal static class StandIn
+    {
+        public static void CheckCaptureCapability(PhoenixPoint.Geoscape.Entities.GeoMission mission)
+        {
+        }
+    }
+
+    private static void CheckSlotTables(Type patchType)
+    {
+        MethodInfo slotsForDef = patchType.GetMethod("CaptureSlotsForVehicleDefName", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("CaptureSlotsForVehicleDefName(string) exists", slotsForDef != null);
+        if (slotsForDef == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < KnownVehicleDefs.Length; i++)
+        {
+            int actual = (int)slotsForDef.Invoke(null, new object[] { KnownVehicleDefs[i] });
+            Check(KnownVehicleDefs[i] + " gives " + KnownVehicleSlots[i] + " slots (got " + actual + ")", actual == KnownVehicleSlots[i]);
+        }
+
+        Check("an unknown def gives 0 slots", (int)slotsForDef.Invoke(null, new object[] { "SomeOtherMod_Dropship_Def" }) == 0);
+        Check("a null def name gives 0 slots", (int)slotsForDef.Invoke(null, new object[] { null }) == 0);
+
+        MethodInfo slotsForAircraft = patchType.GetMethod("CaptureSlotsForAircraft", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("CaptureSlotsForAircraft(string, bool) exists", slotsForAircraft != null);
+        if (slotsForAircraft == null)
+        {
+            return;
+        }
+
+        // Manticore (6) without the module, Thunderbird (7) with it, Helios (5) without.
+        int manticore = (int)slotsForAircraft.Invoke(null, new object[] { "PP_Manticore_Def", false });
+        int thunderbirdWithModule = (int)slotsForAircraft.Invoke(null, new object[] { "NJ_Thunderbird_Def", true });
+        int helios = (int)slotsForAircraft.Invoke(null, new object[] { "SYN_Helios_Def", false });
+        int summed = manticore + thunderbirdWithModule + helios;
+        Check("Manticore alone gives 6 (TFTV's single-aircraft value)", manticore == 6);
+        Check("Thunderbird with the Scylla module gives 15", thunderbirdWithModule == 15);
+        Check("three aircraft sum to 26 instead of 6", summed == 26);
+    }
+
+    private static void CheckSumming(Type patchType)
+    {
+        MethodInfo sum = patchType.GetMethod("SumCaptureSlots", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("SumCaptureSlots(IList<string>, IList<bool>, out bool) exists", sum != null);
+        if (sum == null)
+        {
+            return;
+        }
+
+        // Manticore with the Scylla module (6 + 8), Thunderbird (7), Helios (5).
+        object[] args = new object[]
+        {
+            new List<string> { "PP_Manticore_Def", "NJ_Thunderbird_Def", "SYN_Helios_Def" },
+            new List<bool> { true, false, false },
+            false
+        };
+        int total = (int)sum.Invoke(null, args);
+        Check("a Manticore with the module, a Thunderbird and a Helios sum to 26", total == 26);
+        Check("the summed value reports that an aircraft carries the module", (bool)args[2]);
+
+        args = new object[] { new List<string> { "SYN_Helios_Def" }, new List<bool> { false }, true };
+        total = (int)sum.Invoke(null, args);
+        Check("one Helios on its own sums to 5 (TFTV's single-aircraft value)", total == 5);
+        Check("the summed value reports no module", !(bool)args[2]);
+
+        args = new object[] { new List<string>(), new List<bool>(), true };
+        total = (int)sum.Invoke(null, args);
+        Check("no aircraft sums to 0", total == 0);
+        Check("no aircraft reports no module", !(bool)args[2]);
+
+        args = new object[] { null, null, true };
+        total = (int)sum.Invoke(null, args);
+        Check("a null aircraft list sums to 0", total == 0);
+
+        // A def name list longer than the module list must not throw; the missing
+        // entries count as aircraft without the module.
+        args = new object[] { new List<string> { "PP_Manticore_Def", "PP_Manticore_Def" }, new List<bool> { false }, false };
+        total = (int)sum.Invoke(null, args);
+        Check("a shorter module list counts the rest as aircraft without the module", total == 12);
+        Check("a shorter module list reports no module", !(bool)args[2]);
+
+        args = new object[] { new List<string> { "SomeOtherMod_Dropship_Def", "PP_Manticore_Def" }, new List<bool> { true, false }, false };
+        total = (int)sum.Invoke(null, args);
+        Check("an unknown carrier contributes its 8 module slots only", total == 14);
+    }
+
+    private static void CheckPostfixIsSafe(Type patchType)
+    {
+        MethodInfo postfix = patchType.GetMethod("Postfix", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("Postfix(object[]) exists", postfix != null);
+        if (postfix == null)
+        {
+            return;
+        }
+
+        ParameterInfo[] parameters = postfix.GetParameters();
+        Check("Postfix takes exactly one object[] parameter", parameters.Length == 1 && parameters[0].ParameterType == typeof(object[]));
+        Check("Postfix names it __args so Harmony injects the arguments", parameters.Length == 1 && parameters[0].Name == "__args");
+
+        // These calls stop before touching TFTV's state. Reading TFTV's static
+        // field here would run its type initializer, which needs the Unity player.
+        try
+        {
+            postfix.Invoke(null, new object[] { null });
+            postfix.Invoke(null, new object[] { new object[0] });
+            postfix.Invoke(null, new object[] { new object[] { null } });
+            postfix.Invoke(null, new object[] { new object[] { "not a mission" } });
+            Check("Postfix ignores null and foreign arguments", true);
+        }
+        catch (Exception ex)
+        {
+            Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+            Check("Postfix ignores null and foreign arguments (" + inner.GetType().Name + ")", false);
+        }
+    }
+
+    private static Assembly FindOrLoadHarmony()
+    {
+        Assembly loaded = AppDomain.CurrentDomain.GetAssemblies()
+            .FirstOrDefault(a => a.GetName().Name == "0Harmony");
+        if (loaded != null)
+        {
+            return loaded;
+        }
+
+        foreach (string dir in _probeDirs)
+        {
+            if (dir == null)
+            {
+                continue;
+            }
+
+            string path = Path.Combine(dir, "0Harmony.dll");
+            if (File.Exists(path))
+            {
+                return Assembly.LoadFrom(path);
+            }
+        }
+
+        return null;
+    }
+
+    private static void CheckSuppressionOffGameState()
+    {
+        // The mod must not reference TFTV at compile time.
+        Assembly mod = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "MultiTeamMissions");
+        Check("the mod does not reference TFTV", mod != null && mod.GetReferencedAssemblies().All(r => r.Name != "TFTV"));
+    }
+
+    private static void Check(string what, bool ok)
+    {
+        if (!ok)
+        {
+            _failures++;
+        }
+
+        Console.WriteLine((ok ? "PASS " : "FAIL ") + what);
+    }
+}

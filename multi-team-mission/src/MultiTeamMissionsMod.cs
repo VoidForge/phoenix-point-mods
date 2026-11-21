@@ -31,6 +31,8 @@ namespace MultiTeamMissions
 
             Patch(harmony, typeof(DeploymentRosterPatch));
             Patch(harmony, typeof(RosterRowClickPatch));
+            Patch(harmony, typeof(CaptureCapacityPatch.LaunchInstallHook));
+            CaptureCapacityPatch.Initialize(harmony);
         }
 
         private static void Patch(Harmony harmony, Type patchType)
