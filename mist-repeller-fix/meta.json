@@ -1,0 +1,24 @@
+{
+  "ID": "com.local.mist-repeller-fix",
+  "AssemblyName": "MistRepellerFix.dll",
+  "Author": [
+    {
+      "Key": "English",
+      "Value": "Local mod"
+    }
+  ],
+  "Version": "1.0.0",
+  "Name": [
+    {
+      "Key": "English",
+      "Value": "Mist Repeller Fix"
+    }
+  ],
+  "Description": [
+    {
+      "Key": "English",
+      "Value": "Makes the Synedrion Mist Repeller clear mist at the start of the wearer's turn, before the game applies the mist will point change, as well as when the wearer moves to a new tile. Finds repeller abilities by their mist-removal effect instead of a def name, so TFTV's Aspida repeller clone is recognised and TFTV's own mist patches keep working."
+    }
+  ],
+  "Dependencies": []
+}
