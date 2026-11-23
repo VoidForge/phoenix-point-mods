@@ -3,27 +3,34 @@ using Base.Core;
 using Base.Defs;
 using Base.Levels;
 using PhoenixPoint.Modding;
-using PhoenixPoint.Tactical.Entities.Equipments;
 
 namespace TFTVVestsUnlocked
 {
     /// <summary>
-    /// Entry point. TFTV's TFTVVests.Defs.MakeVestsOnlyForOrganicMeatbags gives every
-    /// organic torso the game tag "MeatBagTorso_GameTagDef" and then makes every vest
-    /// attachment require that tag. Bionic torsos are named *BIO* and are skipped, so
-    /// a vest can never find a compatible slot on them.
+    /// Entry point. The mod changes the def data that decides what can mount on
+    /// what, instead of patching game or TFTV code.
     ///
-    /// This mod does not patch TFTV's code. It clears the GameTagFilter that carries
-    /// the requirement, which is the same data the engine's slot check reads. Clearing
-    /// it leaves every other part of the vest rule, including the required slot itself,
-    /// untouched.
+    /// TFTV's TFTVVests.Defs.MakeVestsOnlyForOrganicMeatbags marks organic torsos
+    /// with the tag "MeatBagTorso_GameTagDef" and makes the six vests require that
+    /// tag. It picks torsos by name: the name must contain "Torso" and start with
+    /// "AN_", "SY_", "NJ_", "NEU", "PX_" or "IN_". Bionic torsos are skipped by the
+    /// "BIO" check and never get the tag. A body part the name test misses never
+    /// gets it either. The same function also puts the
+    /// "RocketMountTorso_GameTagDef" filter on the four rocket launcher packs.
     ///
-    /// The sweep runs from three places. ApplyDefRepoPatches is the primary one: the
-    /// game calls it during every geoscape and tactical level setup, after all mods have
-    /// been enabled, and TFTV installs the filters once in OnModEnabled before any level.
-    /// OnModEnabled covers the case where the repository is already available when the
-    /// mod is switched on, and OnLevelStart is a later fallback in case a level setup
-    /// path skips the def patch hook. Clearing an already-null filter is a no-op.
+    /// The engine's only mount check is AddonDef.RequiredSlotBind.IsCompatibleWith:
+    /// the parent must provide the required slot and carry the filter tag.
+    /// MountRules clears that tag on infantry equipment and completes the mount
+    /// slots of mutation body parts. Ground vehicle equipment keeps its filters,
+    /// because each vehicle provides its own slots.
+    ///
+    /// The sweep runs from three places. ApplyDefRepoPatches is the primary one:
+    /// the game calls it during every geoscape and tactical level setup, after all
+    /// mods have been enabled, and TFTV installs the filters once in OnModEnabled
+    /// before any level. OnModEnabled covers the case where the repository is
+    /// already available when the mod is switched on, and OnLevelStart is a later
+    /// fallback in case a level setup path skips the def patch hook. Both sweeps
+    /// are idempotent.
     /// </summary>
     public sealed class VestUnlockMod : ModMain
     {
@@ -37,39 +44,33 @@ namespace TFTVVestsUnlocked
         public override void OnModEnabled()
         {
             Log.Logger = Logger;
-            TryClear(GameUtl.GameComponent<DefRepository>());
+            TryApply(GameUtl.GameComponent<DefRepository>());
         }
 
         public override void ApplyDefRepoPatches(DefRepository defRepo)
         {
-            TryClear(defRepo);
+            TryApply(defRepo);
         }
 
         public override void OnLevelStart(Level level)
         {
-            TryClear(GameUtl.GameComponent<DefRepository>());
+            TryApply(GameUtl.GameComponent<DefRepository>());
         }
 
-        private static void TryClear(DefRepository repo)
+        private static void TryApply(DefRepository repo)
         {
-            if (repo == null)
+            if (ReferenceEquals(repo, null))
             {
                 return;
             }
 
             try
             {
-                int removed = VestRestriction.Remove(repo);
-                if (removed > 0)
-                {
-                    Log.Info(string.Format(
-                        "Removed the organic-torso requirement from {0} vest slot filter(s).",
-                        removed));
-                }
+                MountRestriction.Apply(repo);
             }
             catch (Exception ex)
             {
-                Log.Error("Could not remove the organic-torso vest requirement.", ex);
+                Log.Error("Could not relax the mount requirements.", ex);
             }
         }
     }

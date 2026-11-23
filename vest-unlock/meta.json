@@ -7,7 +7,7 @@
       "Value": "Local mod"
     }
   ],
-  "Version": "1.0.0",
+  "Version": "1.1.0",
   "Name": [
     {
       "Key": "English",
@@ -17,7 +17,7 @@
   "Description": [
     {
       "Key": "English",
-      "Value": "Removes TFTV's organic-torso restriction on vests, so bionic torsos can wear Hazmat, Ablative, fire, poison, blast and Nanotech vests again. Works with or without TFTV; without TFTV it changes nothing."
+      "Value": "Removes TFTV's organic-torso and heavy-torso mount requirements from infantry equipment, so vests, boots, helmet modules, rocket launcher packs and tech arms fit bionic, mutated and other infantry body parts. Mutation body parts also receive the mount slots that regular armour in the same body slot provides. Ground vehicle equipment keeps its per-vehicle limits."
     }
   ],
   "Dependencies": []
