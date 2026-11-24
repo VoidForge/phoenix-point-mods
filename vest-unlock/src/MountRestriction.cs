@@ -1,26 +1,42 @@
 using System;
+using System.Collections.Generic;
 using Base.Core;
 using Base.Defs;
 using PhoenixPoint.Common.Core;
 using PhoenixPoint.Common.Entities.Addons;
 using PhoenixPoint.Common.Entities.GameTags;
-using PhoenixPoint.Common.Entities.GameTagsSharedData;
 using PhoenixPoint.Tactical.Entities.Equipments;
 
 namespace TFTVVestsUnlocked
 {
     /// <summary>
-    /// Resolves the human body slots, then runs the two def sweeps in
-    /// <see cref="MountRules"/>. Runs from every level setup pass, so a sweep
-    /// that already applied is a no-op on the next pass.
+    /// Resolves the human body slots and the mutation tag, then runs the two def
+    /// sweeps in <see cref="MountRules"/>. Runs from every level setup pass, so a
+    /// sweep that already applied is a no-op on the next pass.
     /// </summary>
     internal static class MountRestriction
     {
-        private const string HeadSlotName = "Human_Head_SlotDef";
-
-        private const string TorsoSlotName = "Human_Torso_SlotDef";
-
-        private const string LegsSlotName = "Human_Legs_SlotDef";
+        // The structural human body slots, resolved by def name.
+        //
+        // SharedData.SharedGameTags.HumanBodyPartsSlots is not used for these. The
+        // installed SharedGameTagsDataDef points its LegsSlotDef at
+        // Human_LegsAttachment_SlotDef, which is the mount slot on the legs item,
+        // not Human_Legs_SlotDef, the slot the legs body part requires. Using that
+        // struct left Human_Legs_SlotDef unrecognised: a torso donor's legs slot
+        // was copied to torso mutations and legs mutations were not seen as body
+        // parts at all.
+        private static readonly string[] BodySlotNames = new string[]
+        {
+            "Human_Head_SlotDef",
+            "Human_Torso_SlotDef",
+            "Human_Legs_SlotDef",
+            "Human_LeftArm_SlotDef",
+            "Human_RightArm_SlotDef",
+            "Human_LeftLeg_SlotDef",
+            "Human_RightLeg_SlotDef",
+            "Human_LeftHand_SlotDef",
+            "Human_RightHand_SlotDef"
+        };
 
         internal static void Apply(DefRepository repo)
         {
@@ -29,27 +45,24 @@ namespace TFTVVestsUnlocked
                 return;
             }
 
-            AddonSlotDef head;
-            AddonSlotDef torso;
-            AddonSlotDef legs;
-            GameTagDef mutationTag;
-
-            ResolveFromSharedData(out head, out torso, out legs, out mutationTag);
-
-            if (ReferenceEquals(head, null) && ReferenceEquals(torso, null) && ReferenceEquals(legs, null))
+            List<AddonSlotDef> bodySlots = ResolveBodySlots(repo);
+            if (bodySlots.Count == 0)
             {
-                ResolveByDefName(repo, out head, out torso, out legs);
-            }
-
-            if (ReferenceEquals(head, null) && ReferenceEquals(torso, null) && ReferenceEquals(legs, null))
-            {
-                Log.Info("Human head, torso and legs slots were not found, so mount compatibility is unchanged.");
+                Log.Info("None of the human body slot defs were found, so mount compatibility is unchanged.");
                 return;
             }
 
-            MountRules rules = new MountRules(repo.GetAllDefs<TacticalItemDef>(), head, torso, legs);
+            if (bodySlots.Count < BodySlotNames.Length)
+            {
+                Log.Info(string.Format(
+                    "Resolved {0} of {1} human body slots by def name.",
+                    bodySlots.Count,
+                    BodySlotNames.Length));
+            }
 
-            int slotsAdded = rules.CompleteMutationSlots(mutationTag);
+            MountRules rules = new MountRules(repo.GetAllDefs<TacticalItemDef>(), bodySlots);
+
+            int slotsAdded = rules.CompleteMutationSlots(ResolveMutationTag());
             if (slotsAdded > 0)
             {
                 Log.Info(string.Format(
@@ -66,33 +79,10 @@ namespace TFTVVestsUnlocked
             }
         }
 
-        private static void ResolveFromSharedData(out AddonSlotDef head, out AddonSlotDef torso, out AddonSlotDef legs, out GameTagDef mutationTag)
+        private static List<AddonSlotDef> ResolveBodySlots(DefRepository repo)
         {
-            head = null;
-            torso = null;
-            legs = null;
-            mutationTag = null;
-
-            SharedData shared = GameUtl.GameComponent<SharedData>();
-            if (ReferenceEquals(shared, null) || ReferenceEquals(shared.SharedGameTags, null))
-            {
-                return;
-            }
-
-            HumanBodypartsItemSlots slots = shared.SharedGameTags.HumanBodyPartsSlots;
-            head = slots.HeadSlotDef;
-            torso = slots.TorsoSlotDef;
-            legs = slots.LegsSlotDef;
-            mutationTag = shared.SharedGameTags.AnuMutationTag;
-        }
-
-        // SharedData is normally present by the time a level applies def patches.
-        // The names are the vanilla def names, used only if it is not.
-        private static void ResolveByDefName(DefRepository repo, out AddonSlotDef head, out AddonSlotDef torso, out AddonSlotDef legs)
-        {
-            head = null;
-            torso = null;
-            legs = null;
+            List<AddonSlotDef> found = new List<AddonSlotDef>();
+            HashSet<string> remaining = new HashSet<string>(BodySlotNames, StringComparer.OrdinalIgnoreCase);
 
             foreach (AddonSlotDef slot in repo.GetAllDefs<AddonSlotDef>())
             {
@@ -116,19 +106,24 @@ namespace TFTVVestsUnlocked
                     continue;
                 }
 
-                if (ReferenceEquals(head, null) && string.Equals(name, HeadSlotName, StringComparison.OrdinalIgnoreCase))
+                if (remaining.Remove(name))
                 {
-                    head = slot;
-                }
-                else if (ReferenceEquals(torso, null) && string.Equals(name, TorsoSlotName, StringComparison.OrdinalIgnoreCase))
-                {
-                    torso = slot;
-                }
-                else if (ReferenceEquals(legs, null) && string.Equals(name, LegsSlotName, StringComparison.OrdinalIgnoreCase))
-                {
-                    legs = slot;
+                    found.Add(slot);
                 }
             }
+
+            return found;
+        }
+
+        private static GameTagDef ResolveMutationTag()
+        {
+            SharedData shared = GameUtl.GameComponent<SharedData>();
+            if (ReferenceEquals(shared, null) || ReferenceEquals(shared.SharedGameTags, null))
+            {
+                return null;
+            }
+
+            return shared.SharedGameTags.AnuMutationTag;
         }
     }
 }

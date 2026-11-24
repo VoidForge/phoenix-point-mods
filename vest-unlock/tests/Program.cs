@@ -89,42 +89,81 @@ internal static class Program
 		Check("mount restriction entry point exists", mod.GetType("TFTVVestsUnlocked.MountRestriction", throwOnError: false) != null);
 		Check("old vest-only sweep is gone", mod.GetType("TFTVVestsUnlocked.VestRestriction", throwOnError: false) == null);
 
+		// The root cause of the 1.1.0/1.1.1 legs bug was resolving the legs body slot
+		// from SharedData.HumanBodyPartsSlots, which points at Human_LegsAttachment_SlotDef.
+		// The mod must carry the structural name instead.
+		Type restrictionType = mod.GetType("TFTVVestsUnlocked.MountRestriction", throwOnError: false);
+		FieldInfo namesField = restrictionType.GetField("BodySlotNames", BindingFlags.Static | BindingFlags.NonPublic);
+		string[] bodySlotNames = (string[])namesField.GetValue(null);
+		string[] expectedBodySlotNames = new string[]
+		{
+			"Human_Head_SlotDef", "Human_Torso_SlotDef", "Human_Legs_SlotDef",
+			"Human_LeftArm_SlotDef", "Human_RightArm_SlotDef",
+			"Human_LeftLeg_SlotDef", "Human_RightLeg_SlotDef",
+			"Human_LeftHand_SlotDef", "Human_RightHand_SlotDef"
+		};
+		Check("nine human body slot names are declared", bodySlotNames.Length == 9);
+		Check("body slot names match the installed list", expectedBodySlotNames.All(name => bodySlotNames.Contains(name)));
+		Check("body slot names exclude the legs attachment mount", !bodySlotNames.Contains("Human_LegsAttachment_SlotDef"));
+
 		Defs defs = new Defs();
 		object rules = NewRules(rulesType, defs);
 
-		// The mutation torso starts with no mount slots. Regular armour in the torso
-		// slot provides the vest and launcher slots, so both must be copied over.
+		// The torso mutation starts with no mount slots. The regular torso provides
+		// mount slots and body-part slots; only the mount slots may be copied.
 		int added = (int)Invoke(rulesType, rules, "CompleteMutationSlots", defs.MutationTag);
-		Check("mutation gains the vest and launcher mounts", added == 2);
-		Check("mutation now provides the vest slot", ProvidesSlot(defs.MutationTorso, defs.VestSlot));
-		Check("mutation now provides the launcher slot", ProvidesSlot(defs.MutationTorso, defs.LauncherSlot));
-		Check("bionic torso is untouched", defs.BionicTorso.ProvidedSlots == null || defs.BionicTorso.ProvidedSlots.Length == 0);
-		Check("regular torso is untouched", defs.RegularTorso.ProvidedSlots.Length == 2);
+		Check("mutation gains vest, launcher and backpack mounts", added == 4);
+		Check("torso mutation provides the vest slot", ProvidesSlot(defs.MutationTorso, defs.VestSlot));
+		Check("torso mutation provides the launcher slot", ProvidesSlot(defs.MutationTorso, defs.LauncherSlot));
+		Check("torso mutation provides the backpack slot", ProvidesSlot(defs.MutationTorso, defs.BackPackSlot));
+		Check("legs mutation provides the boot slot", ProvidesSlot(defs.LegsMutation, defs.BootSlot));
+
+		// Regression: Human_Torso_BodyPartDef provides Human_Head_SlotDef,
+		// Human_LeftArm_SlotDef, Human_RightArm_SlotDef and Human_Legs_SlotDef.
+		// Head and arms are health slots (DamageHandler.Slot); Human_Legs_SlotDef is
+		// ParentItem, so it is caught by the resolved body-slot list. Copying any of
+		// them lets Addon.AttachFullyTo attach that body part under the torso
+		// mutation instead of the chassis.
+		Check("torso mutation does not provide the head slot", !ProvidesSlot(defs.MutationTorso, defs.HeadSlot));
+		Check("torso mutation does not provide the legs slot", !ProvidesSlot(defs.MutationTorso, defs.LegsSlot));
+		Check("torso mutation does not provide the left arm slot", !ProvidesSlot(defs.MutationTorso, defs.LeftArmSlot));
+		Check("torso mutation does not provide the right arm slot", !ProvidesSlot(defs.MutationTorso, defs.RightArmSlot));
+
+		// Backstop: a body slot not in the resolved list but shaped like the real
+		// legs slot (SlotName "Legs", ParentItem) must still not be copied.
+		Check("torso mutation does not provide a displaced legs slot", !ProvidesSlot(defs.MutationTorso, defs.DisplacedLegsSlot));
+
+		// The legs mutation must be recognised from Human_Legs_SlotDef. Its donor
+		// provides the boot mount and the left/right leg body slots; only the mount
+		// is copied.
+		Check("legs mutation does not provide the left leg slot", !ProvidesSlot(defs.LegsMutation, defs.LeftLegSlot));
+		Check("legs mutation does not provide the right leg slot", !ProvidesSlot(defs.LegsMutation, defs.RightLegSlot));
+
+		// A bionic body part is a permanent augment and must not be used as a donor.
+		// BionicTorso provides its own mount slot, so removing that filter would add
+		// the bionic mount to the mutation and fail these two checks.
+		Check("bionic donor mount is not copied", !ProvidesSlot(defs.MutationTorso, defs.BionicMountSlot));
+		Check("bionic torso keeps only its own slot", defs.BionicTorso.ProvidedSlots.Length == 1);
+		Check("regular torso is untouched", defs.RegularTorso.ProvidedSlots.Length == 7);
 		Check("mutation slot completion is idempotent", (int)Invoke(rulesType, rules, "CompleteMutationSlots", defs.MutationTag) == 0);
 
-		// A filtered vest cannot attach to a mutation that does not carry the filter
-		// tag. The engine's own IsCompatibleWith is not used here: it starts with
-		// "addonDef == null", which is true for a def object that has no native
-		// Unity side, so it would report compatibility for every input.
-		Check("mutation does not carry the vest filter tag", !defs.MutationTorso.Tags.Contains(defs.FilterTag));
-		Check("vest filter is still set before the sweep", defs.Vest.RequiredSlotBinds[0].GameTagFilter == defs.FilterTag);
+		// Precondition for the clear checks below. The engine's own IsCompatibleWith
+		// is not used here: it starts with "addonDef == null", which is true for a
+		// def object that has no native Unity side, so it would report compatibility
+		// for every input.
+		Check("vest filter is set before the sweep", defs.Vest.RequiredSlotBinds[0].GameTagFilter == defs.FilterTag);
 
 		int cleared = (int)Invoke(rulesType, rules, "ClearMountFilters");
-		Check("two infantry mounts lose their filters", cleared == 2);
+		Check("three infantry mounts lose their filters", cleared == 3);
 		Check("vest filter is cleared", defs.Vest.RequiredSlotBinds[0].GameTagFilter == null);
 		Check("launcher filter is cleared", defs.Launcher.RequiredSlotBinds[0].GameTagFilter == null);
+		Check("backpack filter is cleared", defs.Backpack.RequiredSlotBinds[0].GameTagFilter == null);
+		Check("body-part item keeps its filter", defs.Helmet.RequiredSlotBinds[0].GameTagFilter == defs.FilterTag);
+		Check("non-mount item keeps its filter", defs.WeaponSlotItem.RequiredSlotBinds[0].GameTagFilter == defs.FilterTag);
 		Check("vehicle mount keeps its filter", defs.VehicleWeapon.RequiredSlotBinds[0].GameTagFilter == defs.FilterTag);
-		Check("non-mount item keeps its filter", defs.HandItem.RequiredSlotBinds[0].GameTagFilter == defs.FilterTag);
 		Check("unfiltered mount is unchanged", defs.PlainMount.RequiredSlotBinds[0].GameTagFilter == null);
 
-		// The two conditions the engine checks are now met for a mutation: no
-		// filter tag and a provided slot.
-		Check("mutation provides the slot the vest requires", ProvidesSlot(defs.MutationTorso, defs.VestSlot));
-		Check("vest requires the mutation's provided slot", defs.Vest.RequiredSlotBinds[0].RequiredSlot == defs.VestSlot);
 		Check("sweep is idempotent", (int)Invoke(rulesType, rules, "ClearMountFilters") == 0);
-
-		Check("vehicle equipment is detected by IVehicleEquipment", defs.VehicleWeapon is IVehicleEquipment);
-		Check("infantry armour is not vehicle equipment", !(defs.RegularTorso is IVehicleEquipment));
 
 		Console.WriteLine("counts: mutation slots added=" + added + ", mount filters cleared=" + cleared);
 	}
@@ -134,9 +173,7 @@ internal static class Program
 		object[] args = new object[]
 		{
 			new List<TacticalItemDef>(defs.All),
-			defs.HeadSlot,
-			defs.TorsoSlot,
-			defs.LegsSlot
+			defs.BodySlots
 		};
 		return Activator.CreateInstance(rulesType, BindingFlags.Instance | BindingFlags.NonPublic, null, args, null);
 	}
@@ -181,21 +218,49 @@ internal static class Program
 
 	private sealed class Defs
 	{
-		public readonly AddonSlotDef HeadSlot = New<AddonSlotDef>();
+		// The nine structural human body slots, with the SlotName and DamageHandler
+		// values read from the installed assets. Head, torso and the arm/leg sub
+		// slots are health slots (DamageHandler.Slot); Human_Legs_SlotDef and the
+		// hand slots are ParentItem.
+		public readonly ItemSlotDef HeadSlot = Slot("Head", DamageHandler.Slot);
 
-		public readonly AddonSlotDef TorsoSlot = New<AddonSlotDef>();
+		public readonly ItemSlotDef TorsoSlot = Slot("Torso", DamageHandler.Slot);
 
-		public readonly AddonSlotDef LegsSlot = New<AddonSlotDef>();
+		public readonly ItemSlotDef LegsSlot = Slot("Legs", DamageHandler.ParentItem);
 
-		public readonly AddonSlotDef VestSlot = New<AddonSlotDef>();
+		public readonly ItemSlotDef LeftArmSlot = Slot("LeftArm", DamageHandler.Slot);
 
-		public readonly AddonSlotDef LauncherSlot = New<AddonSlotDef>();
+		public readonly ItemSlotDef RightArmSlot = Slot("RightArm", DamageHandler.Slot);
 
-		public readonly AddonSlotDef HelmetMountSlot = New<AddonSlotDef>();
+		public readonly ItemSlotDef LeftLegSlot = Slot("LeftLeg", DamageHandler.Slot);
 
-		public readonly AddonSlotDef BootSlot = New<AddonSlotDef>();
+		public readonly ItemSlotDef RightLegSlot = Slot("RightLeg", DamageHandler.Slot);
 
-		public readonly AddonSlotDef HandSlot = New<AddonSlotDef>();
+		public readonly ItemSlotDef LeftHandSlot = Slot("LeftHand", DamageHandler.ParentItem);
+
+		public readonly ItemSlotDef RightHandSlot = Slot("RightHand", DamageHandler.ParentItem);
+
+		// Mount slots: an attached item takes or shares the damage, not the actor.
+		// Vest, launcher and backpack share SlotName "BackPack" in the installed
+		// data, as Human_BackPack_SlotDef and Human_MechArm_SlotDef do.
+		public readonly ItemSlotDef VestSlot = Slot("BackPack", DamageHandler.AttachedItem);
+
+		public readonly ItemSlotDef LauncherSlot = Slot("BackPack", DamageHandler.AttachedItem);
+
+		public readonly ItemSlotDef BackPackSlot = Slot("BackPack", DamageHandler.AttachedItem);
+
+		public readonly ItemSlotDef HelmetMountSlot = Slot("HeadAttachment", DamageHandler.AttachedItem);
+
+		public readonly ItemSlotDef BootSlot = Slot("LegsAttachment", DamageHandler.AttachedItem);
+
+		public readonly ItemSlotDef WeaponSlot = Slot("WeaponMount", DamageHandler.AttachedItem);
+
+		// A mount only a bionic body part provides. A bionic torso must not donate it.
+		public readonly ItemSlotDef BionicMountSlot = Slot("BionicMount", DamageHandler.AttachedItem);
+
+		// A body slot that is not in the resolved list but is shaped like the real
+		// legs slot. The SlotName backstop must still refuse to copy it.
+		public readonly ItemSlotDef DisplacedLegsSlot = Slot("Legs", DamageHandler.ParentItem);
 
 		public readonly GameTagDef FilterTag = New<GameTagDef>();
 
@@ -203,7 +268,11 @@ internal static class Program
 
 		public readonly GameTagDef BionicTag = New<GameTagDef>();
 
+		public readonly List<AddonSlotDef> BodySlots;
+
 		public readonly TacticalItemDef RegularTorso;
+
+		public readonly TacticalItemDef StrayTorso;
 
 		public readonly TacticalItemDef RegularHelmet;
 
@@ -211,15 +280,21 @@ internal static class Program
 
 		public readonly TacticalItemDef MutationTorso;
 
+		public readonly TacticalItemDef LegsMutation;
+
 		public readonly TacticalItemDef BionicTorso;
 
 		public readonly TacticalItemDef Vest;
 
 		public readonly TacticalItemDef Launcher;
 
-		public readonly WeaponDef HandItem;
+		public readonly TacticalItemDef Backpack;
+
+		public readonly TacticalItemDef Helmet;
 
 		public readonly TacticalItemDef PlainMount;
+
+		public readonly WeaponDef WeaponSlotItem;
 
 		public readonly GroundVehicleWeaponDef VehicleWeapon;
 
@@ -227,29 +302,66 @@ internal static class Program
 
 		public Defs()
 		{
-			RegularTorso = Item<TacticalItemDef>(false, null, new[] { TorsoSlot }, new[] { Provision(VestSlot), Provision(LauncherSlot) });
+			BodySlots = new List<AddonSlotDef>
+			{
+				HeadSlot, TorsoSlot, LegsSlot, LeftArmSlot, RightArmSlot,
+				LeftLegSlot, RightLegSlot, LeftHandSlot, RightHandSlot
+			};
+
+			// The base human torso behaves like Human_Torso_BodyPartDef in the
+			// installed game: it provides the head, arm and legs body slots as well as
+			// torso mount slots.
+			RegularTorso = Item<TacticalItemDef>(false, null, new[] { TorsoSlot }, new[]
+			{
+				Provision(VestSlot), Provision(LauncherSlot), Provision(BackPackSlot),
+				Provision(HeadSlot), Provision(LegsSlot), Provision(LeftArmSlot), Provision(RightArmSlot)
+			});
+
+			// A second torso donor that provides a body slot missing from the resolved
+			// set. Only the SlotName backstop can refuse it.
+			StrayTorso = Item<TacticalItemDef>(false, null, new[] { TorsoSlot }, new[] { Provision(DisplacedLegsSlot) });
+
 			RegularHelmet = Item<TacticalItemDef>(false, null, new[] { HeadSlot }, new[] { Provision(HelmetMountSlot) });
-			RegularLegs = Item<TacticalItemDef>(false, null, new[] { LegsSlot }, new[] { Provision(BootSlot) });
+
+			// Legs armour provides the boot mount and the left/right leg body slots.
+			RegularLegs = Item<TacticalItemDef>(false, null, new[] { LegsSlot }, new[]
+			{
+				Provision(BootSlot), Provision(LeftLegSlot), Provision(RightLegSlot)
+			});
 
 			MutationTorso = Item<TacticalItemDef>(false, null, new[] { TorsoSlot }, null);
 			MutationTorso.IsPermanentAugment = true;
 			Tag(MutationTorso, MutationTag);
 
-			BionicTorso = Item<TacticalItemDef>(false, null, new[] { TorsoSlot }, null);
+			LegsMutation = Item<TacticalItemDef>(false, null, new[] { LegsSlot }, null);
+			LegsMutation.IsPermanentAugment = true;
+			Tag(LegsMutation, MutationTag);
+
+			BionicTorso = Item<TacticalItemDef>(false, null, new[] { TorsoSlot }, new[] { Provision(BionicMountSlot) });
 			BionicTorso.IsPermanentAugment = true;
 			Tag(BionicTorso, BionicTag);
 
 			Vest = Item<TacticalItemDef>(true, FilterTag, new[] { VestSlot }, null);
 			Launcher = Item<TacticalItemDef>(true, FilterTag, new[] { LauncherSlot }, null);
-			HandItem = Item<WeaponDef>(true, FilterTag, new[] { HandSlot }, null);
+			Backpack = Item<TacticalItemDef>(true, FilterTag, new[] { BackPackSlot }, null);
+			Helmet = Item<TacticalItemDef>(true, FilterTag, new[] { HeadSlot }, null);
 			PlainMount = Item<TacticalItemDef>(true, null, new[] { VestSlot }, null);
+			WeaponSlotItem = Item<WeaponDef>(true, FilterTag, new[] { WeaponSlot }, null);
 			VehicleWeapon = Item<GroundVehicleWeaponDef>(true, FilterTag, new[] { VestSlot }, null);
 
 			All.AddRange(new TacticalItemDef[]
 			{
-				RegularTorso, RegularHelmet, RegularLegs, MutationTorso, BionicTorso,
-				Vest, Launcher, PlainMount, HandItem, VehicleWeapon
+				RegularTorso, StrayTorso, RegularHelmet, RegularLegs, MutationTorso, LegsMutation,
+				BionicTorso, Vest, Launcher, Backpack, Helmet, PlainMount, WeaponSlotItem, VehicleWeapon
 			});
+		}
+
+		private static ItemSlotDef Slot(string slotName, DamageHandler handler)
+		{
+			ItemSlotDef slot = New<ItemSlotDef>();
+			slot.SlotName = slotName;
+			slot.DamageHandler = handler;
+			return slot;
 		}
 
 		private static AddonDef.ProvidedSlotBind Provision(AddonSlotDef slot)

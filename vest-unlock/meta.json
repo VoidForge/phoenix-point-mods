@@ -7,7 +7,7 @@
       "Value": "Local mod"
     }
   ],
-  "Version": "1.1.0",
+  "Version": "1.1.3",
   "Name": [
     {
       "Key": "English",
@@ -17,7 +17,7 @@
   "Description": [
     {
       "Key": "English",
-      "Value": "Removes TFTV's organic-torso and heavy-torso mount requirements from infantry equipment, so vests, boots, helmet modules, rocket launcher packs and tech arms fit bionic, mutated and other infantry body parts. Mutation body parts also receive the mount slots that regular armour in the same body slot provides. Ground vehicle equipment keeps its per-vehicle limits."
+      "Value": "Removes TFTV's organic-torso and heavy-torso mount requirements from infantry equipment, so vests, boots, helmet modules, rocket launcher packs and tech arms fit bionic, mutated and other infantry body parts. Mutation body parts also receive the mount slots that regular armour in the same body slot provides; body-part slots are resolved by def name and never copied. Ground vehicle equipment keeps its per-vehicle limits."
     }
   ],
   "Dependencies": []
