@@ -21,6 +21,20 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        try
+        {
+            return Run(args);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("UNHANDLED " + ex.GetType().FullName + ": " + ex.Message);
+            Console.WriteLine(ex.StackTrace);
+            return 1;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
         if (args.Length < 3)
         {
             Console.WriteLine("usage: PatchHarness <mod.dll> <managed dir> <harmony.dll> [tftv.dll]");
@@ -57,6 +71,26 @@ internal static class Program
         CheckPatched(harmonyType, harmony, startTurn, "TacticalActor.StartTurn", ref failures);
         CheckPatchAssembly(harmonyType, harmony, startTurn, mod, "TacticalActor.StartTurn", ref failures);
 
+        Type spawnPatchClass = mod.GetTypes().FirstOrDefault(t => t.Name == "TacticalVoxelMatrixVoxelSpawnedPatch");
+        if (spawnPatchClass == null)
+        {
+            Console.WriteLine("FAIL TacticalVoxelMatrixVoxelSpawnedPatch not found in " + modPath);
+            failures++;
+        }
+        else if (!TryApplyPatchClass(harmonyType, harmony, spawnPatchClass, spawnPatchClass.FullName))
+        {
+            failures++;
+        }
+
+        Type voxelMatrix = game.GetType("PhoenixPoint.Tactical.Levels.Mist.TacticalVoxelMatrix", throwOnError: true);
+        Type tacticalVoxel = game.GetType("PhoenixPoint.Tactical.Levels.Mist.TacticalVoxel", throwOnError: true);
+        MethodInfo voxelSpawned = voxelMatrix.GetMethod("VoxelSpawned", new[] { tacticalVoxel });
+        CheckPatched(harmonyType, harmony, voxelSpawned, "TacticalVoxelMatrix.VoxelSpawned", ref failures);
+        CheckPatchAssembly(harmonyType, harmony, voxelSpawned, mod, "TacticalVoxelMatrix.VoxelSpawned", ref failures);
+        CheckFinalizerAssembly(harmonyType, harmony, voxelSpawned, mod, "TacticalVoxelMatrix.VoxelSpawned", ref failures);
+
+        CheckWatcher(mod, ref failures);
+
         CheckMembers(game, ref failures);
 
         if (args.Length > 3)
@@ -67,11 +101,52 @@ internal static class Program
             CheckPatched(harmonyType, harmony, startTurn, "TacticalActor.StartTurn (with TFTV)", ref failures);
             CheckPatchAssembly(harmonyType, harmony, startTurn, mod, "TacticalActor.StartTurn (with TFTV)", ref failures);
             CheckPatchAssembly(harmonyType, harmony, startTurn, tftv, "TacticalActor.StartTurn (with TFTV)", ref failures);
+
+            Type tftvVoxelPatch = FindType(tftv, "TacticalVoxelMatrix_VoxelSpawned_patch");
+            if (tftvVoxelPatch == null)
+            {
+                Console.WriteLine("FAIL TFTV VoxelSpawned patch class not found");
+                failures++;
+            }
+            else if (!TryApplyPatchClass(harmonyType, harmony, tftvVoxelPatch, tftvVoxelPatch.FullName))
+            {
+                failures++;
+            }
+            CheckPatched(harmonyType, harmony, voxelSpawned, "TacticalVoxelMatrix.VoxelSpawned (with TFTV)", ref failures);
+            CheckPatchAssembly(harmonyType, harmony, voxelSpawned, mod, "TacticalVoxelMatrix.VoxelSpawned (with TFTV)", ref failures);
+            CheckPatchAssembly(harmonyType, harmony, voxelSpawned, tftv, "TacticalVoxelMatrix.VoxelSpawned (with TFTV)", ref failures);
+            CheckFinalizerAssembly(harmonyType, harmony, voxelSpawned, mod, "TacticalVoxelMatrix.VoxelSpawned (with TFTV)", ref failures);
+
             CheckTftvMistWillPointPatch(harmonyType, harmony, tftv, game, mod, ref failures);
         }
 
         Console.WriteLine(failures == 0 ? "All checks passed." : failures + " check(s) failed.");
         return failures == 0 ? 0 : 1;
+    }
+
+    private static void CheckWatcher(Assembly mod, ref int failures)
+    {
+        Type watcher = mod.GetTypes().FirstOrDefault(t => t.Name == "MistRepellerWatcher");
+        if (watcher == null || !typeof(UnityEngine.MonoBehaviour).IsAssignableFrom(watcher))
+        {
+            Console.WriteLine("FAIL MistRepellerWatcher is missing or is not a MonoBehaviour");
+            failures++;
+            return;
+        }
+        Console.WriteLine("ok   MistRepellerWatcher is a MonoBehaviour");
+        CheckMethod(watcher, "LateUpdate", Type.EmptyTypes, "MistRepellerWatcher.LateUpdate", ref failures);
+    }
+
+    private static Type FindType(Assembly assembly, string namePart)
+    {
+        try
+        {
+            return assembly.GetTypes().FirstOrDefault(t => t.FullName != null && t.FullName.Contains(namePart));
+        }
+        catch (ReflectionTypeLoadException ex)
+        {
+            return ex.Types.FirstOrDefault(t => t != null && t.FullName != null && t.FullName.Contains(namePart));
+        }
     }
 
     /// <summary>
@@ -96,14 +171,34 @@ internal static class Program
         Type voxelType = game.GetType("PhoenixPoint.Tactical.Levels.Mist.TacticalVoxelType", throwOnError: true);
         Type tacticalItem = game.GetType("PhoenixPoint.Tactical.Entities.Equipments.TacticalItem", throwOnError: true);
         Type tacticalItemDef = game.GetType("PhoenixPoint.Tactical.Entities.Equipments.TacticalItemDef", throwOnError: true);
+        Type voxelMatrix = game.GetType("PhoenixPoint.Tactical.Levels.Mist.TacticalVoxelMatrix", throwOnError: true);
+        Type tacticalVoxel = game.GetType("PhoenixPoint.Tactical.Levels.Mist.TacticalVoxel", throwOnError: true);
 
         CheckMethod(tacticalActor, "GetAbilities", Type.EmptyTypes, "TacticalActor.GetAbilities<T>", ref failures, generic: true);
         CheckProperty(actorBase, "InPlay", "TacticalActorBase.InPlay", ref failures);
         CheckProperty(actorBase, "IsActive", "TacticalActorBase.IsActive", ref failures);
         CheckProperty(actorBase, "IsDead", "TacticalActorBase.IsDead", ref failures);
         CheckProperty(actorBase, "TacticalLevel", "TacticalActorBase.TacticalLevel", ref failures);
+        CheckProperty(actorBase, "Pos", "TacticalActorBase.Pos", ref failures);
         CheckProperty(level, "IsLoadingSavedGame", "TacticalLevelController.IsLoadingSavedGame", ref failures);
         CheckProperty(level, "TurnIsPlaying", "TacticalLevelController.TurnIsPlaying", ref failures);
+        CheckProperty(level, "Map", "TacticalLevelController.Map", ref failures);
+        CheckMethod(voxelMatrix, "VoxelSpawned", new[] { tacticalVoxel }, "TacticalVoxelMatrix.VoxelSpawned", ref failures);
+        CheckField(voxelMatrix, "TacticalLevel", "TacticalVoxelMatrix.TacticalLevel", ref failures);
+        CheckMethod(tacticalVoxel, "GetVoxelType", Type.EmptyTypes, "TacticalVoxel.GetVoxelType", ref failures);
+        CheckProperty(tacticalVoxel, "Position", "TacticalVoxel.Position", ref failures);
+        CheckProperty(tacticalVoxel, "Matrix", "TacticalVoxel.Matrix", ref failures);
+
+        PropertyInfo mapProperty = level.GetProperty("Map", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (mapProperty == null)
+        {
+            Console.WriteLine("FAIL missing property: TacticalLevelController.Map");
+            failures++;
+        }
+        else
+        {
+            CheckMethod(mapProperty.PropertyType, "GetActors", null, "TacticalMap.GetActors<T>", ref failures, generic: true);
+        }
 
         CheckProperty(applyAbility, "ApplyEffectAbilityDef", "ApplyEffectAbility.ApplyEffectAbilityDef", ref failures);
         CheckProperty(applyAbility, "TacticalActorBase", "ApplyEffectAbility.TacticalActorBase", ref failures);
@@ -135,6 +230,7 @@ internal static class Program
         CheckMethod(tacUtil, "GetActorEffectTarget", new[] { actorBase, typeof(object) }, "TacUtil.GetActorEffectTarget", ref failures);
         CheckMethod(effect, "Apply", new[] { repo, effectDef, effectTarget, typeof(object) }, "Effect.Apply", ref failures);
         CheckField(removeDef, "VoxelsToRemove", "RemoveTacticalVoxelEffectDef.VoxelsToRemove", ref failures);
+        CheckField(removeDef, "Radius", "RemoveTacticalVoxelEffectDef.Radius", ref failures);
 
         if (!Enum.IsDefined(voxelType, "Mist"))
         {
@@ -227,6 +323,19 @@ internal static class Program
         Console.WriteLine("ok   " + expected.GetName().Name + " patch present on " + label);
     }
 
+    private static void CheckFinalizerAssembly(Type harmonyType, object harmony, MethodBase method, Assembly expected, string label, ref int failures)
+    {
+        Patches patches = GetPatches(harmonyType, harmony, method);
+        bool found = patches != null && patches.Finalizers.Any(p => p.PatchMethod.DeclaringType.Assembly == expected);
+        if (!found)
+        {
+            Console.WriteLine("FAIL no finalizer from " + expected.GetName().Name + " on " + label);
+            failures++;
+            return;
+        }
+        Console.WriteLine("ok   " + expected.GetName().Name + " finalizer present on " + label);
+    }
+
     private static void CheckPatchAssemblyAbsent(Type harmonyType, object harmony, MethodBase method, Assembly unexpected, string label, ref int failures)
     {
         Patches patches = GetPatches(harmonyType, harmony, method);
@@ -299,7 +408,7 @@ internal static class Program
         MethodInfo method = type.GetMethods(flags).FirstOrDefault(m =>
             m.Name == name
             && (generic ? m.IsGenericMethodDefinition : !m.IsGenericMethodDefinition)
-            && ParametersMatch(m, parameters));
+            && (parameters == null || ParametersMatch(m, parameters)));
         if (method == null)
         {
             Console.WriteLine("FAIL missing method: " + label);
