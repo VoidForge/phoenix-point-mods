@@ -7,7 +7,7 @@
       "Value": "Local mod"
     }
   ],
-  "Version": "1.2.0",
+  "Version": "1.3.0",
   "Name": [
     {
       "Key": "English",
@@ -17,7 +17,7 @@
   "Description": [
     {
       "Key": "English",
-      "Value": "Lets every aircraft parked at a mission site contribute soldiers to the deployment roster, including in TFTV campaigns running the Aircraft Rework beta, and makes TFTV's capture capacity the sum of every aircraft at the site. The mission's own deployment limit still applies."
+      "Value": "Lets every aircraft parked at a mission site contribute soldiers to the deployment roster, including in TFTV campaigns running the Aircraft Rework beta. It also merges the tactical modules of every aircraft at the site, with one effect per module at its highest tier, and makes TFTV's capture capacity the sum of every aircraft at the site. The mission's own deployment limit still applies."
     }
   ],
   "Dependencies": []

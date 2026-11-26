@@ -77,6 +77,7 @@ namespace MultiTeamMissions
                 // before the field binding below, so a game build that breaks that
                 // binding does not also cost this retry.
                 CaptureCapacityPatch.TryInstall();
+                TacticalModuleMergePatch.TryInstall();
 
                 if (!EnsureFields())
                 {

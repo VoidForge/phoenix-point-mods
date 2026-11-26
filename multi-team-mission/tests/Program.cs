@@ -28,6 +28,28 @@ internal static class Program
 
     private static readonly int[] KnownVehicleSlots = new int[] { 8, 8, 8, 8, 7, 7, 6, 6, 5, 5 };
 
+    private static readonly string[] KnownModuleFields = new string[]
+    {
+        "_thunderBirdScannerPresent",
+        "_captureDronesPresent",
+        "_mistRepellerPresent",
+        "_heliosStealthPresent",
+        "_blimpMistPresent",
+        "_heliosPresent",
+        "_heliosNanotechPresent",
+        "_thunderbirdGroundAttackWeaponPresent",
+        "_blimpMutationLabFrenzyPresent",
+        "_blimpPriestResearch",
+        "_heliosVestBuff",
+        "_thunderbirdWorkshopPresent",
+        "_nestResearched",
+        "_lairResearched",
+        "_blimpMutationLabPresent",
+        "_blimpMutationLabTier",
+        "_heliosPanaceaTier",
+        "_thunderbirdWorkshopTier"
+    };
+
     private static int Main(string[] args)
     {
         if (args.Length < 3)
@@ -120,6 +142,19 @@ internal static class Program
             "Type.GetType(\"TFTV.TFTVCapturePandorans, TFTV\") resolves",
             Type.GetType("TFTV.TFTVCapturePandorans, TFTV", false) == captureType);
 
+        Type moduleType = tftv.GetType("TFTV.AircraftReworkTacticalModules", false);
+        Check("TFTV.AircraftReworkTacticalModules exists", moduleType != null);
+        MethodInfo moduleCheck = moduleType == null
+            ? null
+            : moduleType.GetMethod(
+                "CheckTacticallyRelevantModulesOnVehicle",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+                null,
+                new Type[] { typeof(PhoenixPoint.Geoscape.Entities.GeoVehicle), typeof(PhoenixPoint.Geoscape.Entities.GeoMission) },
+                null);
+        Check("CheckTacticallyRelevantModulesOnVehicle(GeoVehicle, GeoMission) exists and is static", moduleCheck != null && moduleCheck.IsStatic);
+        Check("CheckTacticallyRelevantModulesOnVehicle returns void", moduleCheck != null && moduleCheck.ReturnType == typeof(void));
+
         Assembly mod = Assembly.LoadFrom(modDll);
         Type patchType = mod.GetType("MultiTeamMissions.CaptureCapacityPatch", false);
         Check("MultiTeamMissions.CaptureCapacityPatch exists", patchType != null);
@@ -133,6 +168,20 @@ internal static class Program
         CheckSlotTables(patchType);
         CheckSumming(patchType);
         CheckPostfixIsSafe(patchType);
+
+        Type modulePatchType = mod.GetType("MultiTeamMissions.TacticalModuleMergePatch", false);
+        Check("MultiTeamMissions.TacticalModuleMergePatch exists", modulePatchType != null);
+        Check("MultiTeamMissions.TftvReflection exists", mod.GetType("MultiTeamMissions.TftvReflection", false) != null);
+        if (modulePatchType == null || moduleType == null || moduleCheck == null)
+        {
+            return;
+        }
+
+        CheckModuleContract(moduleType, modulePatchType);
+        CheckModuleMergeMath(modulePatchType);
+        InstallModulePatch(modulePatchType, moduleCheck, moduleType, harmonyAssembly);
+        CheckModulePostfixIsSafe(modulePatchType);
+        CheckModNotice(mod);
     }
 
     private static void InstallPatch(Type patchType, MethodInfo check, Type captureType, Assembly harmonyAssembly)
@@ -165,14 +214,10 @@ internal static class Program
         object info = harmonyType.GetMethod("GetPatchInfo", new[] { typeof(MethodBase) })
             .Invoke(harmony, new object[] { check });
 
+        Check("the postfix is attached to CheckCaptureCapability", info != null);
         if (initializerNeedsUnity)
         {
-            Check("the postfix is not attached here because TFTV's type initializer needs the Unity player", info == null);
-            Console.WriteLine("      NOTE: expected outside the game. TFTV initialises at mod enable, before any mission, so the game can attach the postfix.");
-        }
-        else
-        {
-            Check("the postfix is attached to CheckCaptureCapability", info != null);
+            Console.WriteLine("      NOTE: TFTV's type initializer needs the Unity player, so this harness cannot invoke the method. Harmony attaches the postfix from metadata alone.");
         }
 
         // Harmony accepts the postfix signature and injects __args: patch a
@@ -212,6 +257,11 @@ internal static class Program
     private static object TryAttach(Type harmonyType, Type harmonyMethodType, object harmony, MethodInfo target, Type patchType)
     {
         MethodInfo postfixMethod = patchType.GetMethod("Postfix", BindingFlags.NonPublic | BindingFlags.Static);
+        return TryAttach(harmonyType, harmonyMethodType, harmony, target, postfixMethod);
+    }
+
+    private static object TryAttach(Type harmonyType, Type harmonyMethodType, object harmony, MethodInfo target, MethodInfo postfixMethod)
+    {
         object harmonyMethod = Activator.CreateInstance(harmonyMethodType, new object[] { postfixMethod });
         MethodInfo patch = harmonyType.GetMethod(
             "Patch",
@@ -234,6 +284,19 @@ internal static class Program
     internal static class StandIn
     {
         public static void CheckCaptureCapability(PhoenixPoint.Geoscape.Entities.GeoMission mission)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Stand-in for TFTV's module method: same two-argument shape, but a plain
+    /// static method Harmony can detour outside the game.
+    /// </summary>
+    internal static class ModuleStandIn
+    {
+        public static void CheckTacticallyRelevantModulesOnVehicle(
+            PhoenixPoint.Geoscape.Entities.GeoVehicle vehicle,
+            PhoenixPoint.Geoscape.Entities.GeoMission mission)
         {
         }
     }
@@ -346,6 +409,251 @@ internal static class Program
         {
             Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
             Check("Postfix ignores null and foreign arguments (" + inner.GetType().Name + ")", false);
+        }
+    }
+
+    private static void CheckModuleContract(Type moduleType, Type patchType)
+    {
+        FieldInfo namesField = patchType.GetField("ModuleFieldNames", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("TacticalModuleMergePatch.ModuleFieldNames exists", namesField != null);
+        if (namesField == null)
+        {
+            return;
+        }
+
+        string[] names = namesField.GetValue(null) as string[];
+        Check("ModuleFieldNames is a string array", names != null);
+        if (names == null)
+        {
+            return;
+        }
+
+        Check("ModuleFieldNames lists 18 module fields", names.Length == 18);
+        Check("ModuleFieldNames has no duplicate names", names.Distinct().Count() == names.Length);
+
+        FieldInfo[] tftvFields = moduleType.GetFields(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        int tftvIntFields = tftvFields.Count(field => field.FieldType == typeof(int));
+        Check("TFTV.AircraftReworkTacticalModules has exactly 18 static int fields", tftvIntFields == 18);
+
+        for (int i = 0; i < names.Length; i++)
+        {
+            bool known = i < KnownModuleFields.Length && names[i] == KnownModuleFields[i];
+            Check("module field " + i + " is " + (i < KnownModuleFields.Length ? KnownModuleFields[i] : "?"), known);
+
+            FieldInfo field = moduleType.GetField(
+                names[i],
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            Check("TFTV field " + names[i] + " is a static int", field != null && field.FieldType == typeof(int));
+        }
+
+        Type vestType = moduleType.GetNestedType("HeliosStatisChamber", BindingFlags.Public | BindingFlags.NonPublic);
+        Check("TFTV HeliosStatisChamber nested type exists", vestType != null);
+        MethodInfo vest = vestType == null
+            ? null
+            : vestType.GetMethod(
+                "ImplementVestBuff",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+                null,
+                Type.EmptyTypes,
+                null);
+        Check("HeliosStatisChamber.ImplementVestBuff() exists and returns void", vest != null && vest.ReturnType == typeof(void));
+
+        Type reflectionType = patchType.Assembly.GetType("MultiTeamMissions.TftvReflection", false);
+        MethodInfo findType = reflectionType?.GetMethod("FindType", BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo isLoaded = reflectionType?.GetMethod("IsLoaded", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("TftvReflection.FindType(string) exists", findType != null);
+        Check("TftvReflection.IsLoaded() exists", isLoaded != null);
+        if (findType != null)
+        {
+            Check(
+                "TftvReflection finds TFTV.AircraftReworkTacticalModules",
+                (Type)findType.Invoke(null, new object[] { "TFTV.AircraftReworkTacticalModules" }) == moduleType);
+        }
+
+        if (isLoaded != null)
+        {
+            Check("TftvReflection reports the loaded TFTV assembly", (bool)isLoaded.Invoke(null, null));
+        }
+    }
+
+    private static void CheckModuleMergeMath(Type patchType)
+    {
+        MethodInfo merge = patchType.GetMethod("MergeMax", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("TacticalModuleMergePatch.MergeMax(int[], int[]) exists", merge != null);
+        if (merge == null)
+        {
+            return;
+        }
+
+        int[] target = new int[] { 0, 1, 2, 0 };
+        merge.Invoke(null, new object[] { target, new int[] { 1, 0, 3, -1 } });
+        Check("MergeMax keeps the larger value of each field", target.SequenceEqual(new int[] { 1, 1, 3, 0 }));
+
+        target = new int[] { 0, 0, 0 };
+        merge.Invoke(null, new object[] { target, new int[] { 5 } });
+        Check("MergeMax copies a shorter source and leaves the rest", target.SequenceEqual(new int[] { 5, 0, 0 }));
+
+        target = new int[] { 5 };
+        merge.Invoke(null, new object[] { target, new int[] { 1, 9 } });
+        Check("MergeMax ignores a source longer than the target", target.SequenceEqual(new int[] { 5 }));
+
+        target = new int[] { 0, 2, 0 };
+        merge.Invoke(null, new object[] { target, new int[] { 0, 3, 0 } });
+        Check("two copies of one tiered module keep the higher tier", target.SequenceEqual(new int[] { 0, 3, 0 }));
+
+        target = new int[] { 0, 0, 0, 1 };
+        merge.Invoke(null, new object[] { target, new int[] { 1, 0, 0, 0 } });
+        Check("modules from two aircraft all stay on", target.SequenceEqual(new int[] { 1, 0, 0, 1 }));
+
+        int[] fullTarget = new int[18];
+        int[] fullSource = new int[18];
+        for (int i = 0; i < fullSource.Length; i++)
+        {
+            fullSource[i] = i + 1;
+        }
+        merge.Invoke(null, new object[] { fullTarget, fullSource });
+        Check("MergeMax covers all 18 module fields", fullTarget.SequenceEqual(fullSource));
+
+        try
+        {
+            merge.Invoke(null, new object[] { null, new int[] { 1 } });
+            merge.Invoke(null, new object[] { new int[] { 1 }, null });
+            merge.Invoke(null, new object[] { null, null });
+            Check("MergeMax ignores null arrays", true);
+        }
+        catch (Exception ex)
+        {
+            Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+            Check("MergeMax ignores null arrays (" + inner.GetType().Name + ")", false);
+        }
+    }
+
+    private static void CheckModulePostfixIsSafe(Type patchType)
+    {
+        MethodInfo postfix = patchType.GetMethod("Postfix", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("TacticalModuleMergePatch.Postfix(object[]) exists", postfix != null);
+        if (postfix == null)
+        {
+            return;
+        }
+
+        ParameterInfo[] parameters = postfix.GetParameters();
+        Check("TacticalModuleMergePatch.Postfix takes exactly one object[] parameter", parameters.Length == 1 && parameters[0].ParameterType == typeof(object[]));
+        Check("TacticalModuleMergePatch.Postfix names it __args", parameters.Length == 1 && parameters[0].Name == "__args");
+
+        // This runs after InstallModulePatch, so _checkMethod is set. The calls
+        // read __args and stop at the null-mission guard. They do not read
+        // TFTV's static fields, which would run its type initializer.
+        try
+        {
+            postfix.Invoke(null, new object[] { null });
+            postfix.Invoke(null, new object[] { new object[0] });
+            postfix.Invoke(null, new object[] { new object[] { null } });
+            postfix.Invoke(null, new object[] { new object[] { null, null } });
+            postfix.Invoke(null, new object[] { new object[] { "not a vehicle", "not a mission" } });
+            Check("module Postfix reads __args and ignores null and foreign arguments", true);
+        }
+        catch (Exception ex)
+        {
+            Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+            Check("module Postfix reads __args and ignores null and foreign arguments (" + inner.GetType().Name + ")", false);
+        }
+    }
+
+    private static void InstallModulePatch(Type patchType, MethodInfo check, Type moduleType, Assembly harmonyAssembly)
+    {
+        if (harmonyAssembly == null)
+        {
+            return;
+        }
+
+        Type harmonyType = harmonyAssembly.GetType("HarmonyLib.Harmony");
+        object harmony = Activator.CreateInstance(harmonyType, new object[] { "MultiTeamMissionsModuleHarness" });
+
+        MethodInfo initialize = patchType.GetMethod("Initialize", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("TacticalModuleMergePatch.Initialize(Harmony) exists", initialize != null);
+        if (initialize == null)
+        {
+            return;
+        }
+
+        bool initializerNeedsUnity = TryRunStaticInitializer(moduleType) != null;
+        initialize.Invoke(null, new object[] { harmony });
+
+        object info = harmonyType.GetMethod("GetPatchInfo", new[] { typeof(MethodBase) })
+            .Invoke(harmony, new object[] { check });
+
+        Check("the module postfix is attached to CheckTacticallyRelevantModulesOnVehicle", info != null);
+        if (initializerNeedsUnity)
+        {
+            Console.WriteLine("      NOTE: TFTV's type initializer needs the Unity player, so this harness cannot invoke the method. Harmony attaches the postfix from metadata alone.");
+        }
+
+        // Harmony accepts the module postfix's __args injection: patch a
+        // two-argument stand-in and call it. The postfix stops at its mission
+        // check here because the mission is null.
+        Type harmonyMethodType = harmonyAssembly.GetType("HarmonyLib.HarmonyMethod");
+        MethodInfo moduleStandIn = typeof(ModuleStandIn).GetMethod("CheckTacticallyRelevantModulesOnVehicle");
+        MethodInfo modulePostfix = patchType.GetMethod("Postfix", BindingFlags.NonPublic | BindingFlags.Static);
+        object moduleErr = TryAttach(harmonyType, harmonyMethodType, harmony, moduleStandIn, modulePostfix);
+        Check("Harmony accepts the module postfix's __args injection", moduleErr == null);
+        if (moduleErr == null)
+        {
+            try
+            {
+                ModuleStandIn.CheckTacticallyRelevantModulesOnVehicle(null, null);
+                Check("the module postfix runs on a patched stand-in without throwing", true);
+            }
+            catch (Exception ex)
+            {
+                Check("the module postfix runs on a patched stand-in without throwing (" + ex.GetType().Name + ": " + ex.Message + ")", false);
+            }
+        }
+    }
+
+    private static void CheckModNotice(Assembly mod)
+    {
+        Type noticeType = mod.GetType("MultiTeamMissions.ModNotice", false);
+        Check("MultiTeamMissions.ModNotice exists", noticeType != null);
+        Type patchType = mod.GetType("MultiTeamMissions.DeploymentNoticePatch", false);
+        Check("MultiTeamMissions.DeploymentNoticePatch exists", patchType != null);
+
+        if (noticeType == null || patchType == null)
+        {
+            return;
+        }
+
+        MethodInfo queue = noticeType.GetMethod("Queue", BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo clear = noticeType.GetMethod("ClearPending", BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo tryShow = noticeType.GetMethod("TryShow", BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo postfix = patchType.GetMethod("Postfix", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("ModNotice.Queue(string) exists", queue != null);
+        Check("ModNotice.ClearPending() exists", clear != null);
+        Check("ModNotice.TryShow() exists", tryShow != null);
+        Check("DeploymentNoticePatch.Postfix() exists", postfix != null);
+
+        MethodInfo enterState = typeof(PhoenixPoint.Geoscape.View.ViewStates.UIStateRosterDeployment)
+            .GetMethod("EnterState", BindingFlags.NonPublic | BindingFlags.Instance);
+        Check("UIStateRosterDeployment.EnterState exists", enterState != null);
+
+        if (queue == null || clear == null)
+        {
+            return;
+        }
+
+        // Queue and clear without invoking TryShow: the harness has no game
+        // message box, and the notice path is a UI concern.
+        try
+        {
+            queue.Invoke(null, new object[] { "test notice" });
+            clear.Invoke(null, null);
+            Check("ModNotice queues and clears without the game UI", true);
+        }
+        catch (Exception ex)
+        {
+            Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+            Check("ModNotice queues and clears without the game UI (" + inner.GetType().Name + ")", false);
         }
     }
 

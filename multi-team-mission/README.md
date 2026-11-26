@@ -2,7 +2,8 @@
 
 A Phoenix Point mod that lets several aircraft parked at the same site feed one
 mission's deployment roster, including in TFTV campaigns that run the Aircraft
-Rework beta. It also makes TFTV's limited capture capacity the sum of every
+Rework beta. It also makes TFTV's tactical aircraft modules apply from every
+aircraft at the site, and makes TFTV's limited capture capacity the sum of every
 aircraft at the site instead of the capacity of a single aircraft.
 
 ## Why this mod exists
@@ -29,37 +30,36 @@ the vanilla rule, then recomputes the starting selection over every aircraft.
 
 Restoring the roster exposes a second problem. TFTV gives one aircraft the
 module effects and the capture slots of a mission, so a squad drawn from several
-aircraft still only gets one aircraft's worth of them. The section below
-describes what TFTV does. The mod changes the capture slots only and leaves the
-module effects on a single aircraft: a module applies to the mission from the
-aircraft whose modules TFTV snapshots, and each aircraft that has to carry
-captives home brings its own capture slots.
+aircraft still only gets one aircraft's worth of them. This mod merges the
+tactical module snapshot from every player aircraft at the site, and makes the
+capture slots the sum of every aircraft there. A module applies once at its
+highest researched tier, no matter how many aircraft carry it.
 
-The patch does not fight TFTV for patch order. It runs on the constructor, after
-TFTV's `GetDeploymentSources` postfix has already produced the single-aircraft
-list, and `EnterState` reads the fields it writes.
+The roster patch does not fight TFTV for patch order. It runs on the constructor,
+after TFTV's `GetDeploymentSources` postfix has already produced the
+single-aircraft list, and `EnterState` reads the fields it writes. The module
+patch postfixes TFTV's snapshot method, so it runs after TFTV fills the fields.
 
 The mod also loads without TFTV. In that case the roster is already merged by
-the game, and there is no capture capacity to adjust.
+the game, and there are no TFTV capture slots or tactical aircraft modules to
+adjust.
 
 ## Which aircraft affect a mission
 
 Read from `Assembly-CSharp.dll` (game 1.30.3) and `TFTV.dll` 1.1.4.7.
 
-The tactical module snapshot comes from one aircraft. TFTV's postfix on
-`GeoMission.Launch` calls
-`AircraftReworkTacticalModules.CheckTacticallyRelevantModulesOnVehicle(__instance.GetLocalAircraft(squad), __instance)`.
+The tactical module snapshot is TFTV's. Its postfix on `GeoMission.Launch`
+calls `AircraftReworkTacticalModules.CheckTacticallyRelevantModulesOnVehicle(__instance.GetLocalAircraft(squad), __instance)`.
 That method zeroes eighteen private module fields through
 `ClearTacticalDataOnLoad` and then fills them from that one aircraft: scanner,
 capture drones, mist repeller, Helios stealth, Blimp mist, Panacea statis
 chamber, mutation lab, ground attack weapon, workshop, research and tier values.
 `SaveInternalDataForTactical`, called from
 `TFTVTactical.RecordTacticalInstanceData`, copies those fields into the 20-slot
-array `TFTVAircraftReworkMain.InternalData.ModulesInTactical`, and every
-tactical module effect reads that array through `ReadModuleSlot`. Slots 11 and
-19 are never written. Exactly one aircraft's modules therefore reach the
-tactical level, and the array travels in the tactical instance data, so loading
-a tactical save restores the same snapshot.
+array `TFTVAircraftReworkMain.InternalData.ModulesInTactical`. On a tactical
+load, `LoadInternalDataForTactical` restores the fields from that array, which
+travels in the tactical instance data. Slots 11 and 19 are never written.
+Without this mod, exactly one aircraft's modules reach the tactical level.
 
 `GeoMission.GetLocalAircraft(GeoSquad)` is vanilla. It takes the viewer's
 non-travelling vehicles at the site, orders them by how many soldiers of the
@@ -69,6 +69,16 @@ aircraft that contributed the most soldiers. The same method also picks the
 mission cinematic (`SetMissionLevelCinematic`) and the aircraft that receives
 the mission reward (`GeoSite.RegisterMission` passes it to
 `GeoFactionReward.Apply`).
+
+This mod leaves `GetLocalAircraft` alone, so it still picks the cinematic and
+reward aircraft. Instead, the mod postfixes TFTV's
+`CheckTacticallyRelevantModulesOnVehicle`. After TFTV fills the fields from
+that one aircraft, the postfix walks every viewer-owned, non-travelling vehicle
+at the site (`GeoSite.GetPlayerVehiclesOnSite`) and calls the same method once
+for each. It keeps the largest value of each field and writes the merged values
+back before `GeoMission.Launch` returns. The list does not depend on which
+soldiers were selected, so an aircraft that contributes no soldier still adds
+its modules.
 
 Capture slots are a separate TFTV rule and use a different aircraft.
 `TFTVCapturePandorans.CheckCaptureCapability(GeoMission)` runs from TFTV's
@@ -102,6 +112,51 @@ mission is a final mission, the limited capture option is off, the capture
 research is missing, the mission has no alien participant, a Phoenix base
 defence has a working containment facility, there is no free containment space,
 or no aircraft is found.
+
+## What this version changes about tactical modules
+
+The mod installs a postfix on
+`AircraftReworkTacticalModules.CheckTacticallyRelevantModulesOnVehicle` at run
+time. At every mission launch it reads the module fields from the aircraft TFTV
+chose, reads the same fields for every other player aircraft at the site, and
+writes the largest value of each field back.
+
+TFTV's snapshot has a field for each of these effects:
+
+* scanner, capture drones and mist repeller;
+* Helios stealth, Blimp mist, Helios presence on ambush missions, Panacea
+  nano-tech and the Helios vest buff;
+* Blimp mutation lab presence, frenzy and priest research;
+* Thunderbird ground attack weapon and workshop;
+* the alien nest and lair research flags, and the tier values for the mutation
+  lab, the Panacea chamber and the workshop.
+
+The merge rule is one effect for each module name, at the highest tier. Two
+Synedrion stealth modules give one stealth status at the higher of the two
+tiers. Two New Jericho Argus arrays give one Argus Eye status. The other module
+names follow the same rule, including the modules that only have a presence
+flag.
+
+The patch installs only when TFTV has the method and the exact set of 18 static
+int fields it knows. If a TFTV update adds or removes one, the patch stays off,
+TFTV's single-aircraft behaviour remains, and the mod shows a one-time warning
+on the next deployment screen, so a new module effect cannot be silently
+dropped.
+
+The Thunderbird ground attack weapon (the New Jericho missile module) is the
+one module where a second copy could add another strike. TFTV gives that module
+one tactical ability, configured by the researched tier (a strike of one to
+three explosions), and removes the ability after the first use. This version keeps that behaviour: the
+highest tier applies once, and a second Thunderbird with the module does not add
+another strike. Separate strikes would need duplicate ability instances,
+separate use tracking and a change to TFTV's removal step, which this version
+does not implement. The tooltip also lists the ground attack module once, not
+once per aircraft.
+
+The merged fields are the fields TFTV's module tooltip and report read, so the
+tooltip lists each module once at the tier the mission uses. The Helios vest
+status defs are refreshed after the merge so they match the merged vest value.
+Capture slots use the separate path below.
 
 ## What this version changes about capture slots
 
@@ -169,15 +224,18 @@ in the squad bay like the first aircraft's soldiers.
   soldier is selected, so the roster does not limit the squad by deployment
   space. With the rework off, the game's own check applies and TFTV's
   **Unlimited Deployment** option still raises its maximum to 99.
-* Only the interactive deployment screen is changed. Missions that skip it
-  (ambushes and scripted missions) still deploy from the aircraft that triggered
-  them, as in the game and in TFTV. The capture slot patch applies to those
-  missions all the same: it sums every viewer aircraft at the site, whatever the
-  mission type, so any other aircraft parked there is counted too.
+* Only the interactive deployment screen changes the soldier roster. Missions
+  that skip it (ambushes and scripted missions) still deploy from the aircraft
+  that triggered them, as in the game and in TFTV. The module merge and the
+  capture slot patch apply to those missions all the same: both walk every
+  viewer aircraft at the site, whatever the mission type, so any other aircraft
+  parked there is counted too.
 * Mission types with `DeployOnlyFromActiveVehicle` stay single-aircraft. That is
-  the game's own rule for those missions.
-* Every aircraft parked at the site adds its capture slots, including one that
-  contributes no soldiers. Recall or move the aircraft you do not want counted.
+  the game's own rule for those missions. Their modules still merge from every
+  aircraft at the site.
+* Every aircraft parked at the site contributes its modules and its capture
+  slots, including one that contributes no soldiers. Recall or move the aircraft
+  you do not want counted.
 * The summed capacity stops matching what the base can store. The marking code
   and the capture list are limited by `AircraftCaptureCapacity`, while the
   reward step drops captured units that the containment facilities cannot hold
@@ -188,13 +246,19 @@ in the squad bay like the first aircraft's soldiers.
 * If that smaller number is above 24, the capture widget needs a fifth row of
   alien panels and draws it below its own background. The rows still work; this
   is a display limit that needs a very large containment space.
-* Module effects other than capture slots still come from one aircraft, the one
-  with the most soldiers of the squad, as described above. The mod does not
-  change that.
-* The capture slot patch needs TFTV. Without TFTV there is no `CheckCaptureCapability`
-  to patch, the mod logs that once, and retries on the next mission launch.
-* A tactical save made before this version keeps the capacity it was saved with,
-  because TFTV restores the value from the instance data.
+* Tactical modules come from every player aircraft at the site. A module applies
+  once at its highest researched tier; a second copy does not add a second
+  stack. The Thunderbird ground attack weapon follows the same rule, so a second
+  copy does not add another strike.
+* The module merge and the capture slot patch need TFTV. Without TFTV each
+  patch logs the missing dependency once and retries on the next mission launch
+  or deployment screen. The roster patch works without TFTV, where the game
+  already merges the roster.
+* If TFTV's tactical module data does not match this version, the module merge
+  stays off and the mod shows a one-time warning on the next deployment screen.
+  The log has the field details.
+* A tactical save made before this version keeps the capture capacity and module
+  snapshot it was saved with, because TFTV restores both from the instance data.
 * Disabling the mod in the Mods menu requires a game restart, because its
   Harmony patches stay installed for the session.
 
@@ -219,21 +283,31 @@ pwsh -File tests\run-harness.ps1 -TftvDll "D:\Steam\...\TFTV.dll"
 ```
 
 The harness loads the game assemblies and `TFTV.dll` and checks what can be
-checked without the Unity player: that TFTV still has
+checked without the Unity player. It checks that TFTV still has
 `TFTVCapturePandorans.CheckCaptureCapability(GeoMission)` and the two static
 fields the patch reads and writes, that `Type.GetType("TFTV.TFTVCapturePandorans, TFTV")`
 resolves, that the mod does not reference `TFTV.dll`, and that the slot table
 gives 8, 7, 6 and 5 for the ten aircraft defs TFTV lists and 0 for anything
-else. It also calls `SumCaptureSlots` on plain data: three aircraft come to 26,
-one Helios comes to 5, no aircraft come to 0, a def name list longer than the
-module list counts the missing entries as aircraft without the module, and an
-unknown def contributes only its module slots.
+else. It calls `SumCaptureSlots` on plain data: three aircraft come to 26, one
+Helios comes to 5, no aircraft come to 0, a def name list longer than the module
+list counts the missing entries as aircraft without the module, and an unknown
+def contributes only its module slots.
 
-It then checks that Harmony accepts the `object[] __args` postfix and runs it on
-a patched stand-in method. That proves the signature and the injection; in the
-harness the postfix stops at its install guard, so the summing loop and the field
-writes are covered by `SumCaptureSlots` and by reading the decompiled assembly,
-not by driving a mission.
+For the module merge, the harness checks that
+`AircraftReworkTacticalModules.CheckTacticallyRelevantModulesOnVehicle(GeoVehicle, GeoMission)`
+exists, that the class has exactly the 18 static int fields the patch writes,
+and that `HeliosStatisChamber.ImplementVestBuff()` still exists. The exact count
+makes a TFTV update that adds a module field fail the harness instead of
+producing a partial merge. It checks that `MergeMax` keeps the larger value of
+each field, keeps the higher tier when two
+aircraft carry the same tiered module, and keeps modules from two aircraft at
+once. It also checks the `object[] __args` signature and attaches both postfixes
+to TFTV's methods; the harness can inspect the attachment but cannot invoke the
+methods because TFTV's type initializer needs the Unity player. It runs each
+postfix on a plain stand-in method to prove the injection, and the module
+postfix stops at its null-mission guard there. It also checks that the one-time
+warning helper and its deployment-screen patch exist, and that the warning can
+be queued and cleared without the game UI.
 
 ## Verification
 
@@ -244,19 +318,33 @@ not by driving a mission.
   `AircraftReworkTacticalModules.CheckTacticallyRelevantModulesOnVehicle`,
   `TFTVCapturePandorans`, `TFTVTactical`, `CaptureTacticalWidget`).
 * `tests\run-harness.ps1` passes against the installed game and `TFTV.dll`.
-  The harness cannot attach the postfix to TFTV's method: Harmony prepares the
-  target type, which runs TFTV's static initializer, which calls
-  `GameUtl.Game()` and needs the Unity player. The harness proves that with
+  The harness attaches both postfixes to TFTV's methods, but it cannot invoke
+  those methods: running TFTV's type initializer reaches `GameUtl`, which needs
+  the Unity player. The harness detects that with
   `RuntimeHelpers.RunClassConstructor` rather than by matching an exception
-  message. In the game TFTV is enabled before any mission, so its initializer has
-  already run when the patch is installed, and the harness reports the attach as
-  unverified rather than passed.
-* Not verified: a live mission in the game, and therefore the summed value as
-  the game computes it, including the attachment of the postfix to TFTV's method
-  and the field writes. `GeoVehicle` and `GeoSite` are MonoBehaviours, so no
-  aircraft or site can be built outside the game to drive the postfix.
+  message. Patch installation reads method and field metadata only, so Harmony
+  can attach the postfix without running that initializer. In the game the type
+  initializer runs in the Unity player before the patched method executes.
+* Not verified: a live mission in the game, and therefore the merge loop as the
+  game runs it, including the field reads and writes. `GeoVehicle` and
+  `GeoSite` are MonoBehaviours, so no aircraft or site can be built outside the
+  game to drive the postfix. The merge arithmetic is covered by `MergeMax` on
+  plain data, and the field names and types are checked against `TFTV.dll`.
+  The one-time warning's actual display is also unverified; the harness checks
+  its type contract and queue/clear path, not the game message box.
 
 ## Changelog
+
+### 1.3.0
+
+* Tactical aircraft modules now merge from every player aircraft parked at the
+  mission site, including one that contributes no soldiers. Each module name
+  applies once at its highest researched tier.
+* The Thunderbird ground attack weapon (the New Jericho missile module) still
+  applies once at its highest tier. A second copy does not add another strike.
+* The module patch checks TFTV's method and all 18 static int fields before it
+  installs. If TFTV changes that field set, the patch stays off and a one-time
+  warning appears on the next deployment screen.
 
 ### 1.2.0
 

@@ -30,9 +30,11 @@ namespace MultiTeamMissions
             }
 
             Patch(harmony, typeof(DeploymentRosterPatch));
+            Patch(harmony, typeof(DeploymentNoticePatch));
             Patch(harmony, typeof(RosterRowClickPatch));
             Patch(harmony, typeof(CaptureCapacityPatch.LaunchInstallHook));
             CaptureCapacityPatch.Initialize(harmony);
+            TacticalModuleMergePatch.Initialize(harmony);
         }
 
         private static void Patch(Harmony harmony, Type patchType)

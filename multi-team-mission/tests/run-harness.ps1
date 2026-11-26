@@ -49,7 +49,7 @@ if (-not $csc) { throw "Could not find Roslyn (csc.dll) in the installed .NET SD
 
 $arguments = @($csc, "/nologo", "/noconfig", "/nostdlib+", "/target:exe", "/langversion:10.0", "/optimize+", "/debug:portable", ("/out:" + $output))
 $arguments += $coreRefs | ForEach-Object { "/reference:" + $_ }
-$arguments += (Join-Path $managed "Assembly-CSharp.dll")
+$arguments += "/reference:" + (Join-Path $managed "Assembly-CSharp.dll")
 $arguments += (Join-Path $testsDir "Program.cs")
 & dotnet @arguments
 if ($LASTEXITCODE -ne 0) { throw "Harness compilation failed with exit code $LASTEXITCODE." }

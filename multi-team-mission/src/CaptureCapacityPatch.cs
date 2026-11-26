@@ -68,7 +68,7 @@ namespace MultiTeamMissions
 
             try
             {
-                Type captureType = FindType(CapturePandoransTypeName);
+                Type captureType = TftvReflection.FindType(CapturePandoransTypeName);
                 if (captureType == null)
                 {
                     if (!_reportedMissingTftv)
@@ -150,34 +150,6 @@ namespace MultiTeamMissions
             {
                 Log.Error(message, ex);
             }
-        }
-
-        private static Type FindType(string fullName)
-        {
-            Type type = Type.GetType(fullName + ", TFTV", false);
-            if (type != null)
-            {
-                return type;
-            }
-
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                try
-                {
-                    type = assembly.GetType(fullName, false);
-                }
-                catch
-                {
-                    continue;
-                }
-
-                if (type != null)
-                {
-                    return type;
-                }
-            }
-
-            return null;
         }
 
         /// <summary>
@@ -364,6 +336,7 @@ namespace MultiTeamMissions
             private static void Prefix()
             {
                 TryInstall();
+                TacticalModuleMergePatch.TryInstall();
             }
         }
     }
