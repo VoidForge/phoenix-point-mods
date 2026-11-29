@@ -137,11 +137,14 @@ tiers. Two New Jericho Argus arrays give one Argus Eye status. The other module
 names follow the same rule, including the modules that only have a presence
 flag.
 
-The patch installs only when TFTV has the method and the exact set of 18 static
-int fields it knows. If a TFTV update adds or removes one, the patch stays off,
-TFTV's single-aircraft behaviour remains, and the mod shows a one-time warning
-on the next deployment screen, so a new module effect cannot be silently
-dropped.
+The patch installs only when TFTV has the snapshot method, the exact set of 18
+static int fields it knows, and the Helios vest-refresh method. If a TFTV
+update adds or removes a static int field, the patch stays off, TFTV's
+single-aircraft behaviour remains, and the mod shows a one-time warning on the
+next deployment screen. This also rejects an unrelated static int field, which
+is deliberate: a partial merge is worse than no merge. The guard cannot see a
+new module effect stored in a field of another type, so that needs a mod
+update.
 
 The Thunderbird ground attack weapon (the New Jericho missile module) is the
 one module where a second copy could add another strike. TFTV gives that module
@@ -297,8 +300,9 @@ For the module merge, the harness checks that
 `AircraftReworkTacticalModules.CheckTacticallyRelevantModulesOnVehicle(GeoVehicle, GeoMission)`
 exists, that the class has exactly the 18 static int fields the patch writes,
 and that `HeliosStatisChamber.ImplementVestBuff()` still exists. The exact count
-makes a TFTV update that adds a module field fail the harness instead of
-producing a partial merge. It checks that `MergeMax` keeps the larger value of
+makes a TFTV update that adds a static int field fail the harness instead of
+producing a partial merge. A module effect stored in another field type is
+outside this check. It checks that `MergeMax` keeps the larger value of
 each field, keeps the higher tier when two
 aircraft carry the same tiered module, and keeps modules from two aircraft at
 once. It also checks the `object[] __args` signature and attaches both postfixes
@@ -306,8 +310,12 @@ to TFTV's methods; the harness can inspect the attachment but cannot invoke the
 methods because TFTV's type initializer needs the Unity player. It runs each
 postfix on a plain stand-in method to prove the injection, and the module
 postfix stops at its null-mission guard there. It also checks that the one-time
-warning helper and its deployment-screen patch exist, and that the warning can
-be queued and cleared without the game UI.
+warning helper and its deployment-screen patch exist, that Harmony accepts the
+notice postfix on a stand-in method with the `EnterState` shape, that an
+install failure queues the warning, and that a shown warning is not queued
+again. The real UI state cannot be patched in the harness because it reaches
+the Unity player, so the actual attachment and message box display remain
+unverified.
 
 ## Verification
 
@@ -331,7 +339,9 @@ be queued and cleared without the game UI.
   game to drive the postfix. The merge arithmetic is covered by `MergeMax` on
   plain data, and the field names and types are checked against `TFTV.dll`.
   The one-time warning's actual display is also unverified; the harness checks
-  its type contract and queue/clear path, not the game message box.
+  its type contract, the queue and clear paths, and the postfix shape on a
+  stand-in. It cannot attach the postfix to the real deployment UI state or
+  show the game message box.
 
 ## Changelog
 

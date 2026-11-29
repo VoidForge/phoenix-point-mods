@@ -181,7 +181,7 @@ internal static class Program
         CheckModuleMergeMath(modulePatchType);
         InstallModulePatch(modulePatchType, moduleCheck, moduleType, harmonyAssembly);
         CheckModulePostfixIsSafe(modulePatchType);
-        CheckModNotice(mod);
+        CheckModNotice(mod, harmonyAssembly);
     }
 
     private static void InstallPatch(Type patchType, MethodInfo check, Type captureType, Assembly harmonyAssembly)
@@ -273,7 +273,12 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            return ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+            while (ex is TargetInvocationException && ex.InnerException != null)
+            {
+                ex = ex.InnerException;
+            }
+
+            return ex;
         }
     }
 
@@ -612,7 +617,7 @@ internal static class Program
         }
     }
 
-    private static void CheckModNotice(Assembly mod)
+    private static void CheckModNotice(Assembly mod, Assembly harmonyAssembly)
     {
         Type noticeType = mod.GetType("MultiTeamMissions.ModNotice", false);
         Check("MultiTeamMissions.ModNotice exists", noticeType != null);
@@ -628,6 +633,8 @@ internal static class Program
         MethodInfo clear = noticeType.GetMethod("ClearPending", BindingFlags.NonPublic | BindingFlags.Static);
         MethodInfo tryShow = noticeType.GetMethod("TryShow", BindingFlags.NonPublic | BindingFlags.Static);
         MethodInfo postfix = patchType.GetMethod("Postfix", BindingFlags.NonPublic | BindingFlags.Static);
+        FieldInfo pendingField = noticeType.GetField("_pending", BindingFlags.NonPublic | BindingFlags.Static);
+        FieldInfo shownField = noticeType.GetField("_shown", BindingFlags.NonPublic | BindingFlags.Static);
         Check("ModNotice.Queue(string) exists", queue != null);
         Check("ModNotice.ClearPending() exists", clear != null);
         Check("ModNotice.TryShow() exists", tryShow != null);
@@ -654,6 +661,104 @@ internal static class Program
         {
             Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
             Check("ModNotice queues and clears without the game UI (" + inner.GetType().Name + ")", false);
+        }
+
+        // A warning that has been shown must not be queued again.
+        if (pendingField != null && shownField != null)
+        {
+            try
+            {
+                pendingField.SetValue(null, null);
+                shownField.SetValue(null, false);
+                queue.Invoke(null, new object[] { "first notice" });
+                shownField.SetValue(null, true);
+                queue.Invoke(null, new object[] { "second notice" });
+                Check("a shown notice is not queued again", (string)pendingField.GetValue(null) == "first notice");
+            }
+            catch (Exception ex)
+            {
+                Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+                Check("a shown notice is not queued again (" + inner.GetType().Name + ")", false);
+            }
+            finally
+            {
+                shownField.SetValue(null, false);
+                pendingField.SetValue(null, null);
+            }
+        }
+
+        // ReportInstallProblem must queue the standard TFTV warning. It is the
+        // only path between an install failure and ModNotice.
+        Type modulePatchType = mod.GetType("MultiTeamMissions.TacticalModuleMergePatch", false);
+        MethodInfo report = modulePatchType == null
+            ? null
+            : modulePatchType.GetMethod("ReportInstallProblem", BindingFlags.NonPublic | BindingFlags.Static);
+        FieldInfo reportedField = modulePatchType == null
+            ? null
+            : modulePatchType.GetField("_reportedInstallProblem", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("TacticalModuleMergePatch.ReportInstallProblem exists", report != null);
+        if (report != null && pendingField != null)
+        {
+            try
+            {
+                if (reportedField != null)
+                {
+                    reportedField.SetValue(null, false);
+                }
+
+                report.Invoke(null, new object[] { "test install problem", null });
+                string queued = pendingField.GetValue(null) as string;
+                Check(
+                    "ReportInstallProblem queues the TFTV warning",
+                    !string.IsNullOrEmpty(queued) && queued.Contains("TFTV"));
+                clear.Invoke(null, null);
+            }
+            catch (Exception ex)
+            {
+                Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+                Check("ReportInstallProblem queues the TFTV warning (" + inner.GetType().Name + ")", false);
+            }
+            finally
+            {
+                if (reportedField != null)
+                {
+                    reportedField.SetValue(null, false);
+                }
+
+                pendingField.SetValue(null, null);
+            }
+        }
+
+        // Prove Harmony accepts the no-argument postfix on a stand-in with the
+        // same shape as EnterState. The real UI state cannot be patched here:
+        // its type reaches the Unity player, and the harness has none.
+        MethodInfo noticeStandIn = typeof(NoticeStandIn).GetMethod("EnterState");
+        if (harmonyAssembly != null && postfix != null && noticeStandIn != null)
+        {
+            Type harmonyType = harmonyAssembly.GetType("HarmonyLib.Harmony");
+            Type harmonyMethodType = harmonyAssembly.GetType("HarmonyLib.HarmonyMethod");
+            object harmony = Activator.CreateInstance(harmonyType, new object[] { "MultiTeamMissionsNoticeHarness" });
+            object err = TryAttach(harmonyType, harmonyMethodType, harmony, noticeStandIn, postfix);
+            Check("Harmony accepts the notice postfix on a stand-in EnterState", err == null);
+            if (err == null)
+            {
+                object info = harmonyType.GetMethod("GetPatchInfo", new[] { typeof(MethodBase) })
+                    .Invoke(harmony, new object[] { noticeStandIn });
+                Check("the notice postfix is attached to the stand-in EnterState", info != null);
+            }
+        }
+
+        Console.WriteLine("      NOTE: the real UIStateRosterDeployment.EnterState cannot be patched in this harness because the UI state reaches the Unity player.");
+    }
+
+    /// <summary>
+    /// Stand-in for the deployment state's protected override. The postfix takes
+    /// no arguments, so this only proves Harmony accepts that shape.
+    /// </summary>
+    internal sealed class NoticeStandIn
+    {
+        public void EnterState()
+        {
         }
     }
 

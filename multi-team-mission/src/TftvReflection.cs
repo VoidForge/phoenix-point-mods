@@ -10,13 +10,18 @@ namespace MultiTeamMissions
     /// </summary>
     internal static class TftvReflection
     {
+        /// <summary>
+        /// True when a loaded assembly defines TFTVMain. Checking a TFTV type,
+        /// not only the assembly name, avoids matching an unrelated assembly
+        /// that happens to be called TFTV.
+        /// </summary>
         internal static bool IsLoaded()
         {
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
                 try
                 {
-                    if (assembly.GetName().Name == "TFTV")
+                    if (assembly.GetType("TFTV.TFTVMain", false) != null)
                     {
                         return true;
                     }

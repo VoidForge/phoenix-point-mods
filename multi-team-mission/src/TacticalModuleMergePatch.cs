@@ -294,7 +294,7 @@ namespace MultiTeamMissions
                 int activeFields = 0;
                 for (int i = 0; i < merged.Length; i++)
                 {
-                    if (merged[i] > 0)
+                    if (merged[i] != 0)
                     {
                         activeFields++;
                     }
