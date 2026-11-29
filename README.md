@@ -20,7 +20,7 @@ Open the mod README for behaviour, install notes and limits.
 | Better Missionary Center | 1.0.0 | Makes immigration into a haven with a missionary center depend on food supply. Three settings scale the result. |
 | Impossible Weapon Change | 1.0.0 | Restores the original stats of the six ancient-tech weapons that TFTV changes. A dropdown selects the built-in vanilla values or a JSON table. |
 | Manufacture Price Cache Fix | 1.1.0 | Rebuilds cached manufacture and scrap prices when another mod sets item costs at runtime. |
-| Mist Repeller Fix | 1.0.0 | Clears mist at the start of the wearer's turn as well as on movement, including for TFTV's Aspida repeller. |
+| Mist Repeller Fix | 1.0.0 | Clears mist at the start of the wearer's turn and within a frame after mist spawns in the repeller's radius, as well as on movement, including for TFTV's Aspida repeller. |
 | Multi-Team Missions | 1.3.0 | Lets every aircraft at a mission site add soldiers to the deployment roster, merge tactical modules and add to capture capacity. |
 | TFTV Vests Unlocked | 1.1.3 | Removes TFTV's torso mount requirements from infantry equipment and gives mutation body parts the mount slots of the armour they replace. |
 

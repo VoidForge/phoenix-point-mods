@@ -17,7 +17,7 @@
   "Description": [
     {
       "Key": "English",
-      "Value": "Makes the Synedrion Mist Repeller clear mist at the start of the wearer's turn, before the game applies the mist will point change, as well as when the wearer moves to a new tile. Finds repeller abilities by their mist-removal effect instead of a def name, so TFTV's Aspida repeller clone is recognised and TFTV's own mist patches keep working."
+      "Value": "Makes the Synedrion Mist Repeller clear mist at the start of the wearer's turn, before the game applies the mist will point change, within a frame after mist spawns in the repeller's radius, and when the wearer moves to a new tile. Finds the repeller ability by its item, ability or effect name and its mist-removal effect, so TFTV's Aspida repeller clone is recognised and TFTV's own mist patches keep working."
     }
   ],
   "Dependencies": []
